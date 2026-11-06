@@ -139,6 +139,35 @@ parameters). Choices: depth {2,4,6}, d_model {64,96,128}, heads {2,4,8} and FFN 
   slicing logic) that `export.export_onnx` writes with opset 17 and a dynamic batch axis. Tests check sliced vs
   extracted output (<1e-5), gradients confined to the used slice, and ONNX Runtime CPU parity (<1e-4).
 
+### Training (phase 3)
+
+```bash
+ofa-transformer train-supernet  --config ofa_transformer/configs/train.yaml [--set run.id=main --set seed=1 ...]
+ofa-transformer train-standalone --arch min|max|random:SEED|path/to/arch.json [--set run.id=sa_min]   # baseline
+ofa-transformer evaluate --checkpoint runs/ofa_train/main/supernet_best.pt --arch min --arch max --arch random:3
+```
+
+Everything is configured in `ofa_transformer/configs/train.yaml` (`--set a.b=value`; lists such as `stages` are
+replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
+
+- **Progressive shrinking** (`stages`): stage 0 trains the max net only; it is then copied and frozen as the KD
+  teacher. Default schedule (epochs): max only 30, + elastic depth 15, + FFN width 15, + heads 15, + d_model 20. Dims not
+  yet unlocked stay at max. Each step uses the sandwich: max, min of the unlocked space, `sandwich.k_random` random archs
+  (gradients accumulated, one optimiser step).
+- **Distillation** (stages >= 1): `alpha*CE + (1-alpha)*T^2*KL(teacher_soft || student_soft)`, the standard
+  Hinton form (`kd.alpha`, `kd.temperature`); the teacher always runs the max arch.
+- **Augmentation** (training batches only, seeded `torch.Generator`): gaussian noise, per-channel gain, circular shift.
+- **Optimisation**: AdamW, linear warmup + cosine per stage, grad clipping; AMP (bf16 or fp16 + GradScaler) only on CUDA;
+  `device: auto|cpu|cuda` (falls back to CPU); `num_workers: 0` by default (Windows).
+- **Validation** each epoch on the subject-disjoint val windows: accuracy and macro-F1 of the max arch, min arch and the
+  mean over `val.n_random_archs` fixed seeded random archs. The checkpoint with the best mean-subnet val accuracy is kept.
+  Outputs in `runs/<run.out_dir>/<run.id>/`: `history.csv`, `config.resolved.yaml`, `supernet_best.pt`, `metrics.json`.
+- **Standalone baseline**: a plain static net of one arch trained from scratch with CE only, same data/aug/optimiser and
+  total epoch budget (`standalone.*` to override), for the supernet-vs-standalone comparison.
+- **Evaluate** scores the test windows once per run directory: it refuses to run if `test_results.json` already exists
+  next to the checkpoint unless `--force` (guard against peeking). Writes `test_results.{json,md}` (accuracy, macro-F1,
+  per-class recall, params).
+
 ## Reproduce
 
 Python 3.10+. From the repo root:

@@ -1,0 +1,50 @@
+# train-supernet / train-standalone / evaluate config. Override with --set key.sub=value (repeatable).
+seed: 0
+device: auto                    # auto | cpu | cuda  (cuda requested but unavailable -> CPU fallback with a warning)
+num_workers: 0                  # keep 0 on Windows
+batch_size: 128
+grad_clip: 1.0
+weight_decay: 0.01
+
+data:
+  dir: runs/ofa_data            # windows_{train,val}.npz are used for training; windows_test.npz only by `evaluate`
+search_space: ofa_transformer/configs/search_space.yaml   # path, or an inline mapping of SearchSpace fields
+
+run:
+  out_dir: runs/ofa_train
+  id: null                      # null -> <kind>-<timestamp>
+
+amp:
+  enabled: true                 # only used when the device is CUDA
+  dtype: bf16                   # bf16 | fp16 (fp16 uses a GradScaler)
+
+# Progressive shrinking. `elastic` lists the dims unlocked in that stage (cumulative: repeat earlier ones). Dims not
+# listed stay at their maximum. Stage 0 must unlock nothing: it trains the max net, which becomes the frozen teacher.
+stages:
+  - {name: max_only, epochs: 30, lr: 0.001, warmup_epochs: 2, elastic: []}
+  - {name: depth,    epochs: 15, lr: 0.0005, warmup_epochs: 1, elastic: [depth]}
+  - {name: ffn,      epochs: 15, lr: 0.0005, warmup_epochs: 1, elastic: [depth, ffn]}
+  - {name: heads,    epochs: 15, lr: 0.0005, warmup_epochs: 1, elastic: [depth, ffn, heads]}
+  - {name: d_model,  epochs: 20, lr: 0.0005, warmup_epochs: 1, elastic: [depth, ffn, heads, d_model]}
+
+sandwich:
+  k_random: 2                   # random archs per step besides max and min of the unlocked space
+
+kd:                             # loss = alpha*CE + (1-alpha)*T^2*KL(teacher_soft || student_soft); stages >= 1 only
+  alpha: 0.5
+  temperature: 4.0
+
+augment:                        # training batches only
+  noise_std: 0.05               # additive gaussian, in units of the (normalised) signal
+  amp_scale: 0.1                # per-channel gain uniform in [1-a, 1+a]
+  max_shift: 4                  # circular time shift in samples, uniform in [-m, m]
+
+val:
+  n_random_archs: 8             # fixed seeded set of random archs for the "mean subnet" metric
+  arch_seed: 1234
+  batch_size: 512
+
+standalone:
+  epochs: null                  # null -> sum of stage epochs (same budget as the supernet)
+  lr: null                      # null -> lr of stage 0
+  warmup_epochs: null           # null -> warmup of stage 0

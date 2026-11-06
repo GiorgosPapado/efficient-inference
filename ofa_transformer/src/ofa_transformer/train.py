@@ -1,0 +1,482 @@
+"""Supernet training (progressive shrinking + sandwich + KD), standalone baselines and one-shot test evaluation.
+
+Written from the ideas of OFA (progressive shrinking, sandwich rule), HAT and DynaBERT (distillation from the max net).
+Test windows are only ever read by :func:`evaluate_checkpoint`; training and model selection use train/val only.
+"""
+from __future__ import annotations
+
+import copy
+import csv
+import json
+import math
+import random
+import time
+import warnings
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+import yaml
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+
+from . import data
+from .elastic import ArchConfig, SearchSpace
+from .export import StaticSubnet, count_parameters
+from .supernet import ElasticSupernet
+
+UNLOCK_ORDER = ("depth", "ffn", "heads", "d_model")
+
+DEFAULTS: dict[str, Any] = {
+    "seed": 0, "device": "auto", "num_workers": 0, "batch_size": 128, "grad_clip": 1.0, "weight_decay": 0.01,
+    "data": {"dir": "runs/ofa_data"},
+    "search_space": "ofa_transformer/configs/search_space.yaml",
+    "run": {"out_dir": "runs/ofa_train", "id": None},
+    "amp": {"enabled": True, "dtype": "bf16"},
+    "stages": [{"name": "max_only", "epochs": 1, "lr": 1e-3, "warmup_epochs": 0, "elastic": []}],
+    "sandwich": {"k_random": 2},
+    "kd": {"alpha": 0.5, "temperature": 4.0},
+    "augment": {"noise_std": 0.05, "amp_scale": 0.1, "max_shift": 4},
+    "val": {"n_random_archs": 8, "arch_seed": 1234, "batch_size": 512},
+    "standalone": {"epochs": None, "lr": None, "warmup_epochs": None},
+}
+
+
+# --------------------------------------------------------------------------------------------------- config
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+    return out
+
+
+def resolve_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    cfg = _merge(DEFAULTS, cfg)
+    stages = cfg["stages"]
+    if not stages:
+        raise ValueError("stages must not be empty")
+    for i, st in enumerate(stages):
+        st.setdefault("name", f"stage{i}")
+        st.setdefault("elastic", [])
+        st.setdefault("warmup_epochs", 0)
+        unknown = set(st["elastic"]) - set(UNLOCK_ORDER)
+        if unknown:
+            raise ValueError(f"stage {i}: unknown elastic dims {sorted(unknown)}; choose from {UNLOCK_ORDER}")
+        if int(st["epochs"]) < 1:
+            raise ValueError(f"stage {i}: epochs must be >= 1")
+    if stages[0]["elastic"]:
+        raise ValueError("stage 0 must have elastic: [] (it trains the max net that becomes the KD teacher)")
+    if cfg["amp"]["dtype"] not in ("bf16", "fp16"):
+        raise ValueError("amp.dtype must be bf16 or fp16")
+    if cfg["device"] not in ("auto", "cpu", "cuda"):
+        raise ValueError("device must be auto, cpu or cuda")
+    return cfg
+
+
+def load_space(cfg: dict[str, Any]) -> SearchSpace:
+    ss = cfg["search_space"]
+    return SearchSpace(**ss) if isinstance(ss, dict) else SearchSpace.from_yaml(ss)
+
+
+def pick_device(name: str) -> torch.device:
+    if name == "cpu":
+        return torch.device("cpu")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if name == "cuda":
+        warnings.warn("device=cuda requested but CUDA is unavailable; falling back to CPU", stacklevel=2)
+    return torch.device("cpu")
+
+
+# --------------------------------------------------------------------------------------------------- archs
+def sample_arch(space: SearchSpace, unlocked, rng: random.Random, mode: str = "random") -> ArchConfig:
+    """Arch whose locked dims are at their max; unlocked dims are random or (mode='min') at their min."""
+    def pick(name: str, choices: tuple[int, ...]) -> int:
+        if name not in unlocked:
+            return max(choices)
+        return min(choices) if mode == "min" else rng.choice(choices)
+
+    depth = pick("depth", space.depth_choices)
+    d_model = pick("d_model", space.d_model_choices)
+    heads = tuple(pick("heads", space.heads_choices) for _ in range(depth))
+    ffn = tuple(pick("ffn", space.ffn_choices) for _ in range(depth))
+    return ArchConfig(depth, d_model, heads, ffn)
+
+
+def sample_sandwich(space: SearchSpace, unlocked, rng: random.Random, k_random: int) -> list[ArchConfig]:
+    """[max, min of the unlocked space, k random]; just [max] when nothing is unlocked."""
+    archs = [space.max_arch()]
+    if unlocked:
+        archs.append(sample_arch(space, unlocked, rng, "min"))
+        archs += [sample_arch(space, unlocked, rng) for _ in range(k_random)]
+    return archs
+
+
+def parse_arch(spec: str, space: SearchSpace) -> ArchConfig:
+    """'min' | 'max' | 'random:SEED' | path to a json/yaml file holding {depth, d_model, heads, ffn}."""
+    if spec == "min":
+        return space.min_arch()
+    if spec == "max":
+        return space.max_arch()
+    if spec.startswith("random:"):
+        return space.random_arch(int(spec.split(":", 1)[1]))
+    p = Path(spec)
+    if not p.is_file():
+        raise ValueError(f"arch must be min|max|random:SEED or an existing json/yaml file, got {spec!r}")
+    arch = ArchConfig.from_dict(yaml.safe_load(p.read_text(encoding="utf-8")))
+    space.validate(arch)
+    return arch
+
+
+# --------------------------------------------------------------------------------------------------- loss, aug
+def kd_loss(student: torch.Tensor, teacher: torch.Tensor | None, y: torch.Tensor, alpha: float,
+            temperature: float) -> torch.Tensor:
+    """alpha*CE(hard) + (1-alpha)*T^2*KL(teacher_soft || student_soft) (standard Hinton KD, batch mean)."""
+    student = student.float()
+    ce = F.cross_entropy(student, y)
+    if teacher is None:
+        return ce
+    t = temperature
+    kl = F.kl_div(F.log_softmax(student / t, dim=-1), F.softmax(teacher.float() / t, dim=-1), reduction="batchmean")
+    return alpha * ce + (1.0 - alpha) * t * t * kl
+
+
+def augment(x: torch.Tensor, gen: torch.Generator, noise_std: float = 0.0, amp_scale: float = 0.0,
+            max_shift: int = 0) -> torch.Tensor:
+    """x (B, T, C) on CPU. Per-channel gain, circular time shift per window, additive gaussian noise."""
+    b, t, c = x.shape
+    if amp_scale > 0:
+        x = x * (1.0 + (torch.rand(b, 1, c, generator=gen) * 2.0 - 1.0) * amp_scale)
+    if max_shift > 0:
+        sh = torch.randint(-max_shift, max_shift + 1, (b,), generator=gen)
+        idx = (torch.arange(t)[None, :] + sh[:, None]) % t
+        x = torch.gather(x, 1, idx[:, :, None].expand(b, t, c))
+    if noise_std > 0:
+        x = x + torch.randn(x.shape, generator=gen) * noise_std
+    return x
+
+
+# --------------------------------------------------------------------------------------------------- data
+class _Tensors(Dataset):
+    def __init__(self, ds: data.WindowDataset):
+        self.X, self.y = torch.from_numpy(ds.X), torch.from_numpy(ds.y)
+
+    def __len__(self):
+        return len(self.y)
+
+    def __getitem__(self, i):
+        return self.X[i], self.y[i]
+
+
+def _worker_init(seed: int) -> Callable[[int], None]:
+    def fn(worker_id: int) -> None:
+        s = seed + worker_id
+        np.random.seed(s)
+        random.seed(s)
+        torch.manual_seed(s)
+    return fn
+
+
+def make_train_loader(ds: data.WindowDataset, cfg: dict[str, Any]) -> DataLoader:
+    seed, nw = int(cfg["seed"]), int(cfg["num_workers"])
+    return DataLoader(_Tensors(ds), batch_size=int(cfg["batch_size"]), shuffle=True, drop_last=True,
+                      num_workers=nw, generator=torch.Generator().manual_seed(seed + 2),
+                      worker_init_fn=_worker_init(seed + 100) if nw else None)
+
+
+def load_train_val(cfg: dict[str, Any]) -> tuple[data.WindowDataset, data.WindowDataset]:
+    d = Path(cfg["data"]["dir"])
+    return data.load_npz(d / "windows_train.npz"), data.load_npz(d / "windows_val.npz")
+
+
+# --------------------------------------------------------------------------------------------------- metrics
+def classification_metrics(y: np.ndarray, pred: np.ndarray, n_classes: int) -> dict[str, Any]:
+    recalls, f1s = [], []
+    for c in range(n_classes):
+        tp = int(((pred == c) & (y == c)).sum())
+        fp = int(((pred == c) & (y != c)).sum())
+        fn = int(((pred != c) & (y == c)).sum())
+        recalls.append(tp / (tp + fn) if tp + fn else float("nan"))
+        f1s.append(2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0)
+    present = [f for f, r in zip(f1s, recalls) if not math.isnan(r)]
+    return {"accuracy": float((pred == y).mean()), "macro_f1": float(np.mean(present)) if present else 0.0,
+            "per_class_recall": recalls, "n": int(len(y))}
+
+
+@torch.no_grad()
+def predict(model: nn.Module, ds: data.WindowDataset, arch: ArchConfig | None, device: torch.device,
+            batch_size: int = 512) -> np.ndarray:
+    was = model.training
+    model.eval()
+    out = []
+    X = torch.from_numpy(ds.X)
+    for i in range(0, len(X), batch_size):
+        xb = X[i:i + batch_size].to(device)
+        logits = model(xb, arch) if arch is not None else model(xb)
+        out.append(logits.argmax(-1).cpu())
+    model.train(was)
+    return torch.cat(out).numpy()
+
+
+def score(model: nn.Module, ds: data.WindowDataset, arch: ArchConfig | None, device: torch.device,
+          n_classes: int, batch_size: int = 512) -> dict[str, Any]:
+    return classification_metrics(ds.y, predict(model, ds, arch, device, batch_size), n_classes)
+
+
+def fixed_eval_archs(space: SearchSpace, n: int, seed: int) -> list[ArchConfig]:
+    return [space.random_arch(random.Random(seed * 1000 + i)) for i in range(n)]
+
+
+def validate_supernet(net: ElasticSupernet, val: data.WindowDataset, archs: list[ArchConfig],
+                      device: torch.device, bs: int) -> dict[str, float]:
+    sp, k = net.space, net.space.num_classes
+    mx, mn = score(net, val, sp.max_arch(), device, k, bs), score(net, val, sp.min_arch(), device, k, bs)
+    rnd = [score(net, val, a, device, k, bs) for a in archs]
+    return {"val_acc_max": mx["accuracy"], "val_f1_max": mx["macro_f1"],
+            "val_acc_min": mn["accuracy"], "val_f1_min": mn["macro_f1"],
+            "val_acc_mean": float(np.mean([r["accuracy"] for r in rnd])) if rnd else float("nan"),
+            "val_f1_mean": float(np.mean([r["macro_f1"] for r in rnd])) if rnd else float("nan")}
+
+
+# --------------------------------------------------------------------------------------------------- training core
+def _lr_lambda(total: int, warmup: int) -> Callable[[int], float]:
+    def fn(step: int) -> float:
+        if warmup and step < warmup:
+            return (step + 1) / warmup
+        prog = (step - warmup) / max(1, total - warmup)
+        return 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+    return fn
+
+
+class _Amp:
+    """Autocast + optional GradScaler (fp16 only). Active only on CUDA."""
+
+    def __init__(self, cfg: dict[str, Any], device: torch.device):
+        self.on = bool(cfg["amp"]["enabled"]) and device.type == "cuda"
+        self.device = device
+        self.dtype = torch.bfloat16 if cfg["amp"]["dtype"] == "bf16" else torch.float16
+        self.scaler = torch.amp.GradScaler("cuda") if self.on and self.dtype == torch.float16 else None
+
+    def ctx(self):
+        return torch.autocast(device_type=self.device.type, dtype=self.dtype, enabled=self.on)
+
+    def backward(self, loss):
+        (self.scaler.scale(loss) if self.scaler else loss).backward()
+
+    def step(self, opt, params, clip: float):
+        if self.scaler:
+            self.scaler.unscale_(opt)
+        if clip and clip > 0:
+            nn.utils.clip_grad_norm_(params, clip)
+        if self.scaler:
+            self.scaler.step(opt)
+            self.scaler.update()
+        else:
+            opt.step()
+
+
+def _run_dir(cfg: dict[str, Any], kind: str) -> Path:
+    rid = cfg["run"]["id"] or f"{kind}-{datetime.now():%Y%m%d-%H%M%S}"
+    d = Path(cfg["run"]["out_dir"]) / str(rid)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _write_history(path: Path, rows: list[dict[str, Any]]) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _train_epochs(*, model, loader, params, epochs, lr, warmup_epochs, cfg, amp, device, aug_gen,
+                  archs_for_batch, loss_for_batch, on_epoch_end) -> None:
+    """Shared epoch loop: AdamW + linear warmup/cosine (per call), grad clipping, augmentation of train batches."""
+    opt = torch.optim.AdamW(params, lr=lr, weight_decay=float(cfg["weight_decay"]))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, _lr_lambda(epochs * len(loader), int(round(warmup_epochs * len(loader)))))
+    aug = cfg["augment"]
+    for ep in range(epochs):
+        model.train()
+        loss_sum, n = 0.0, 0
+        for xb, yb in loader:
+            xb = augment(xb, aug_gen, float(aug["noise_std"]), float(aug["amp_scale"]), int(aug["max_shift"]))
+            xb, yb = xb.to(device), yb.to(device)
+            archs = archs_for_batch()
+            opt.zero_grad(set_to_none=True)
+            batch_loss = 0.0
+            for arch in archs:
+                with amp.ctx():
+                    loss = loss_for_batch(xb, yb, arch) / len(archs)
+                amp.backward(loss)
+                batch_loss += float(loss.detach())
+            amp.step(opt, params, float(cfg["grad_clip"]))
+            sched.step()
+            loss_sum, n = loss_sum + batch_loss, n + 1
+        on_epoch_end(ep, loss_sum / max(1, n), sched.get_last_lr()[0])
+
+
+def train_supernet(cfg: dict[str, Any]) -> dict[str, Any]:
+    cfg = resolve_config(cfg)
+    t0 = time.time()
+    space, device = load_space(cfg), pick_device(cfg["device"])
+    seed = int(cfg["seed"])
+    torch.manual_seed(seed)
+    train_ds, val_ds = load_train_val(cfg)
+    run = _run_dir(cfg, "supernet")
+    (run / "config.resolved.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    net = ElasticSupernet(space).to(device)
+    loader, amp = make_train_loader(train_ds, cfg), _Amp(cfg, device)
+    aug_gen = torch.Generator().manual_seed(seed + 1)
+    arch_rng = random.Random(seed + 3)
+    eval_archs = fixed_eval_archs(space, int(cfg["val"]["n_random_archs"]), int(cfg["val"]["arch_seed"]))
+    alpha, temp = float(cfg["kd"]["alpha"]), float(cfg["kd"]["temperature"])
+    k_rand, vbs = int(cfg["sandwich"]["k_random"]), int(cfg["val"]["batch_size"])
+
+    history: list[dict[str, Any]] = []
+    best: dict[str, Any] = {"val_acc_mean": -1.0}
+    state: dict[str, Any] = {"teacher": None, "epoch": 0}
+
+    for si, st in enumerate(cfg["stages"]):
+        unlocked = frozenset(st["elastic"])
+        teacher = state["teacher"]
+
+        def loss_for_batch(xb, yb, arch, teacher=teacher):
+            t_logits = None
+            if teacher is not None:
+                with torch.no_grad():
+                    t_logits = teacher(xb, space.max_arch())
+            return kd_loss(net(xb, arch), t_logits, yb, alpha, temp)
+
+        def on_end(ep, train_loss, lr, si=si, st=st):
+            state["epoch"] += 1
+            row = {"epoch": state["epoch"], "stage": si, "stage_name": st["name"], "lr": lr,
+                   "train_loss": train_loss, **validate_supernet(net, val_ds, eval_archs, device, vbs)}
+            history.append(row)
+            if row["val_acc_mean"] > best["val_acc_mean"]:
+                best.clear()
+                best.update(row)
+                torch.save({"kind": "supernet", "model": net.state_dict(), "space": asdict(space), "config": cfg,
+                            "epoch": row["epoch"], "stage": si, "val": row}, run / "supernet_best.pt")
+
+        _train_epochs(model=net, loader=loader, params=list(net.parameters()), epochs=int(st["epochs"]),
+                      lr=float(st["lr"]), warmup_epochs=float(st["warmup_epochs"]), cfg=cfg, amp=amp,
+                      device=device, aug_gen=aug_gen,
+                      archs_for_batch=lambda unlocked=unlocked: sample_sandwich(space, unlocked, arch_rng, k_rand),
+                      loss_for_batch=loss_for_batch, on_epoch_end=on_end)
+        if si == 0:  # frozen copy of the trained max net = teacher for all later stages
+            teacher = copy.deepcopy(net).eval()
+            for p in teacher.parameters():
+                p.requires_grad_(False)
+            state["teacher"] = teacher
+
+    _write_history(run / "history.csv", history)
+    metrics = {"kind": "supernet", "run_dir": str(run), "device": str(device), "amp": amp.on,
+               "wall_time_s": time.time() - t0, "epochs": len(history), "best": best, "final": history[-1],
+               "supernet_params": count_parameters(net),
+               "max_arch_params": space.count_parameters(space.max_arch()),
+               "min_arch_params": space.count_parameters(space.min_arch()),
+               "n_train": len(train_ds), "n_val": len(val_ds), "test_split_used": False,
+               "selection": "best mean-subnet val accuracy"}
+    (run / "metrics.json").write_text(json.dumps(metrics, indent=2, default=str) + "\n", encoding="utf-8")
+    return metrics
+
+
+def train_standalone(cfg: dict[str, Any], arch_spec: str) -> dict[str, Any]:
+    """Train one arch from scratch as a plain static net with the supernet's data/aug/optimiser budget (CE only)."""
+    cfg = resolve_config(cfg)
+    t0 = time.time()
+    space, device = load_space(cfg), pick_device(cfg["device"])
+    arch = parse_arch(arch_spec, space)
+    seed = int(cfg["seed"])
+    torch.manual_seed(seed)
+    train_ds, val_ds = load_train_val(cfg)
+    run = _run_dir(cfg, "standalone")
+    (run / "config.resolved.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    sa, st0 = cfg["standalone"], cfg["stages"][0]
+    epochs = int(sa["epochs"] or sum(int(s["epochs"]) for s in cfg["stages"]))
+    lr = float(sa["lr"] or st0["lr"])
+    warm = float(st0["warmup_epochs"] if sa["warmup_epochs"] is None else sa["warmup_epochs"])
+    model = StaticSubnet(space, arch).to(device)
+    loader, amp = make_train_loader(train_ds, cfg), _Amp(cfg, device)
+    history: list[dict[str, Any]] = []
+    best: dict[str, Any] = {"val_acc": -1.0}
+
+    def on_end(ep, train_loss, lr_now):
+        m = score(model, val_ds, None, device, space.num_classes, int(cfg["val"]["batch_size"]))
+        row = {"epoch": ep + 1, "lr": lr_now, "train_loss": train_loss, "val_acc": m["accuracy"],
+               "val_f1": m["macro_f1"]}
+        history.append(row)
+        if row["val_acc"] > best["val_acc"]:
+            best.clear()
+            best.update(row)
+            torch.save({"kind": "standalone", "model": model.state_dict(), "space": asdict(space),
+                        "arch": arch.to_dict(), "config": cfg, "epoch": row["epoch"], "val": row},
+                       run / "standalone_best.pt")
+
+    _train_epochs(model=model, loader=loader, params=list(model.parameters()), epochs=epochs, lr=lr,
+                  warmup_epochs=warm, cfg=cfg, amp=amp, device=device,
+                  aug_gen=torch.Generator().manual_seed(seed + 1), archs_for_batch=lambda: [arch],
+                  loss_for_batch=lambda xb, yb, _a: F.cross_entropy(model(xb).float(), yb), on_epoch_end=on_end)
+    _write_history(run / "history.csv", history)
+    metrics = {"kind": "standalone", "run_dir": str(run), "arch": arch.to_dict(), "arch_spec": arch_spec,
+               "device": str(device), "wall_time_s": time.time() - t0, "epochs": epochs, "best": best,
+               "final": history[-1], "params": count_parameters(model), "test_split_used": False,
+               "selection": "best val accuracy"}
+    (run / "metrics.json").write_text(json.dumps(metrics, indent=2, default=str) + "\n", encoding="utf-8")
+    return metrics
+
+
+# --------------------------------------------------------------------------------------------------- evaluate
+def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict[str, Any],
+                        force: bool = False) -> dict[str, Any]:
+    """Score the TEST windows once. Refuses if <run dir>/test_results.json exists unless force."""
+    cfg = resolve_config(cfg)
+    ck_path = Path(checkpoint)
+    run = ck_path.parent
+    out_json = run / "test_results.json"
+    if out_json.exists() and not force:
+        raise FileExistsError(f"{out_json} exists: the test split was already scored for this run. "
+                              "Re-running means peeking at test data; pass --force to override.")
+    ck = torch.load(ck_path, map_location="cpu", weights_only=False)
+    space = SearchSpace(**ck["space"])
+    device = pick_device(cfg["device"])
+    test = data.load_npz(Path(cfg["data"]["dir"]) / "windows_test.npz")
+    bs = int(cfg["val"]["batch_size"])
+    results = []
+    if ck["kind"] == "supernet":
+        net = ElasticSupernet(space).to(device)
+        net.load_state_dict(ck["model"])
+        for spec in arch_specs or ["min", "max"]:
+            arch = parse_arch(spec, space)
+            m = score(net, test, arch, device, space.num_classes, bs)
+            results.append({"arch_spec": spec, "arch": arch.to_dict(), "params": space.count_parameters(arch), **m})
+    else:
+        arch = ArchConfig.from_dict(ck["arch"])
+        model = StaticSubnet(space, arch).to(device)
+        model.load_state_dict(ck["model"])
+        m = score(model, test, None, device, space.num_classes, bs)
+        results.append({"arch_spec": "checkpoint", "arch": arch.to_dict(), "params": count_parameters(model), **m})
+    report = {"checkpoint": str(ck_path), "kind": ck["kind"], "checkpoint_epoch": ck.get("epoch"),
+              "class_names": test.class_names, "n_test": len(test), "results": results, "force": bool(force)}
+    out_json.write_text(json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
+    (run / "test_results.md").write_text(results_markdown(report), encoding="utf-8")
+    return report
+
+
+def results_markdown(rep: dict[str, Any]) -> str:
+    names = rep["class_names"] or [str(i) for i in range(len(rep["results"][0]["per_class_recall"]))]
+    lines = [f"# Test results ({rep['kind']}, checkpoint epoch {rep['checkpoint_epoch']}, n={rep['n_test']})", "",
+             "| arch | params | accuracy | macro-F1 | " + " | ".join(f"recall {n}" for n in names) + " |",
+             "|---|---|---|---|" + "---|" * len(names)]
+    for r in rep["results"]:
+        rec = " | ".join(f"{v:.3f}" for v in r["per_class_recall"])
+        lines.append(f"| {r['arch_spec']} | {r['params']:,} | {r['accuracy']:.4f} | {r['macro_f1']:.4f} | {rec} |")
+    return "\n".join(lines) + "\n"
