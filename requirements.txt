@@ -1,12 +1,13 @@
-# Runtime + dev requirements (lower bounds only; see README "Requirements").
+# Runtime + dev requirements (CPU stack). Keep in sync with the `ml` and `dev` extras in pyproject.toml.
 # The original notebooks ran with torch 2.0.1+cu118 (BERT) / 2.1.1+cu121 (M2M100) and
 # transformers 4.35.2 (recorded in the M2M100 config); the exact versions of the other libraries were not recorded.
-# CPU only. For GPU, replace onnxruntime with onnxruntime-gpu (see `pip install -e .[gpu]`).
+# GPU: do NOT combine with this file; use `pip install ".[gpu,dev]"` (onnxruntime-gpu replaces onnxruntime).
+# CPU-only torch wheel (smaller): pip install torch --index-url https://download.pytorch.org/whl/cpu
 numpy
 pyyaml
-torch
-transformers>=4.35
-optimum[onnxruntime]>=1.14
+torch>=2.0
+transformers>=4.35,<5
+optimum[onnxruntime]>=1.14,<2
 onnx
 datasets
 evaluate

@@ -15,3 +15,7 @@ models/
 *.onnx_data
 runs/
 seq2seq_translation/assets/tokenizer/
+*.ort
+*.safetensors
+*.bin
+.DS_Store

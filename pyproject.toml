@@ -10,10 +10,16 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "pyyaml"]
 
 [project.optional-dependencies]
-# CPU-capable stack needed to actually run the pipelines (versions: see requirements.txt).
-ml = ["torch", "transformers", "optimum[onnxruntime]", "onnx", "datasets", "evaluate", "sentencepiece"]
-# GPU stack: replaces the CPU onnxruntime wheel.
-gpu = ["torch", "transformers", "optimum[onnxruntime-gpu]", "onnx", "datasets", "evaluate", "sentencepiece"]
+# ml (CPU) and gpu are MUTUALLY EXCLUSIVE: both pull a different onnxruntime wheel (onnxruntime vs onnxruntime-gpu).
+# Install exactly one. Bounds match requirements.txt.
+ml = [
+  "torch>=2.0", "transformers>=4.35,<5", "optimum[onnxruntime]>=1.14,<2", "onnx",
+  "datasets", "evaluate", "sentencepiece", "pandas",
+]
+gpu = [
+  "torch>=2.0", "transformers>=4.35,<5", "optimum[onnxruntime-gpu]>=1.14,<2", "onnx",
+  "datasets", "evaluate", "sentencepiece", "pandas",
+]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
