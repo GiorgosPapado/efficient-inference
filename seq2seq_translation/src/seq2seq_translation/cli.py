@@ -41,17 +41,21 @@ def main(argv: list[str] | None = None) -> int:
         from seq2seq_translation import inference
 
         res = inference.smoke_test(cfg)
-        md = "# Translation smoke test\n\n" + markdown_table([res], ["input", "output", "non_empty",
-                                                                     "matches_notebook_reference"])
+        md = "# Translation smoke test\n\n" + markdown_table([res], ["input", "output", "non_empty", "hf_greedy_output",
+                                                                     "matches_hf_greedy",
+                                                                     "matches_notebook_reference_informational"])
         print(write_results(results_dir, "smoke", res, md))
-        return 0 if res["non_empty"] else 1
+        return 0 if res["non_empty"] and res["matches_hf_greedy"] is not False else 1
     elif args.step == "benchmark":
         from seq2seq_translation import inference
 
         res = inference.benchmark(cfg)
         md = (f"# M2M100 combined-session latency\n\nseed={res['seed']} warmup={res['warmup']} "
               f"repeats={res['repeats']}  \nproviders: {', '.join(res['providers'])}\n\n"
-              + markdown_table([res["stats"]], ["n", "median_ms", "p95_ms", "mean_ms", "min_ms", "max_ms"]))
+              + f"input tokens: {res['input_tokens']}; generated tokens: {res['generated_tokens']}; "
+              f"decoder steps: {res['decoder_steps']}\n\n"
+              + markdown_table([{"stage": k, **v} for k, v in res["stages"].items()],
+                               ["stage", "n", "median_ms", "p95_ms", "mean_ms", "min_ms", "max_ms"]))
         print(write_results(results_dir, "benchmark", res, md))
     return 0
 

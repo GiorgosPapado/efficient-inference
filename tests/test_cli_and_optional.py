@@ -20,10 +20,10 @@ def test_seq2seq_cli_parser():
 
 def test_bert_markdown_formatters():
     bench = {"seed": 1, "warmup": 2, "repeats": 3, "providers_used": ["CPUExecutionProvider"],
-             "rows": [{"variant": "onnx", "tokens": 1, "median_ms": 1.0, "p95_ms": 2.0,
+             "rows": [{"variant": "onnx", "tokens": 1, "realised_tokens": 8, "median_ms": 1.0, "p95_ms": 2.0,
                        "mean_ms": 1.5, "file_mb": 3.0}]}
     md = benchmark_markdown(bench)
-    assert "CPUExecutionProvider" in md and "| onnx | 1 | 1.000 |" in md
+    assert "CPUExecutionProvider" in md and "| onnx | 1 | 8 | 1.000 |" in md
     ev = {"dataset": "squad_v2", "split": "validation", "seed": 1, "subset_size": 10, "provider_used": "CPU",
           "rows": [{"variant": "onnx", "best_f1": 80.0, "best_exact": 70.0, "latency_in_seconds": 0.01}]}
     assert "subset_size=10" in evaluation_markdown(ev)
@@ -33,6 +33,34 @@ def test_step_input_selection():
     out = greedy_decode_step_inputs(["input_ids", "encoder_hidden_states"], input_ids=1, encoder_attention_mask=2,
                                     encoder_hidden_states=3)
     assert out == {"input_ids": 1, "encoder_hidden_states": 3}
+
+
+def test_checked_inputs_raises_on_missing_required():
+    from seq2seq_translation.inference import checked_inputs
+
+    ok = checked_inputs("decoder", ["input_ids", "encoder_hidden_states"], ("input_ids", "encoder_hidden_states"),
+                        input_ids=1, encoder_hidden_states=2, encoder_attention_mask=3)
+    assert ok == {"input_ids": 1, "encoder_hidden_states": 2}
+    with pytest.raises(ValueError, match="required"):
+        checked_inputs("decoder", ["input_ids"], ("input_ids", "encoder_hidden_states"), input_ids=1,
+                       encoder_hidden_states=2)
+    with pytest.raises(ValueError, match="cannot supply"):
+        checked_inputs("decoder", ["input_ids", "mystery"], ("input_ids",), input_ids=1)
+
+
+def test_annotate_f1_status_flags_unverified():
+    from bert_qa.pipeline import annotate_f1_status
+
+    rows = [{"variant": "onnx_optimized", "best_f1": 80.0},
+            {"variant": "onnx_optimized_int8", "best_f1": 78.5},
+            {"variant": "onnx_optimized_fp16", "best_f1": 79.9}]
+    with pytest.warns(UserWarning, match="UNVERIFIED"):
+        annotate_f1_status(rows, 1.0)
+    assert rows[1]["status"] == "UNVERIFIED" and rows[2]["status"] == "ok"
+    failed = [{"variant": "onnx_optimized", "best_f1": 80.0}, {"variant": "onnx_optimized_int8", "error": "boom"}]
+    with pytest.warns(UserWarning):
+        annotate_f1_status(failed, 1.0)
+    assert failed[1]["status"] == "UNVERIFIED"
 
 
 def test_custom_onnx_config_outputs():
@@ -93,6 +121,14 @@ def test_combined_session_with_tiny_graph(tmp_path):
         def decode(self, ids, skip_special_tokens=True):
             return " ".join(str(i) for i in ids if i not in (2,)) if skip_special_tokens else str(ids)
 
-    s = CombinedSeq2SeqSession(tmp_path, ["CPUExecutionProvider"], Tok())
+    s = CombinedSeq2SeqSession(tmp_path, ["CPUExecutionProvider"], Tok(), decoder_start_token_id=2, eos_token_id=2)
     # start=2, forced bos=3, then the stub decoder emits 2 (EOS) -> decoded "3".
     assert s.translate("x", "el", "en", max_new_tokens=5) == "3"
+    assert Tok.src_lang is None  # shared tokenizer class not mutated
+    _, timing = s.translate_timed("x", "el", "en", max_new_tokens=5)
+    assert timing["input_tokens"] == 2 and timing["decoder_steps"] == 1 and timing["generated_tokens"] == 1
+    with pytest.raises(FileNotFoundError):  # ids not given and no config.json
+        CombinedSeq2SeqSession(tmp_path, ["CPUExecutionProvider"], Tok())
+    (tmp_path / "config.json").write_text('{"decoder_start_token_id": 2, "eos_token_id": 2, "pad_token_id": 1}')
+    s2 = CombinedSeq2SeqSession(tmp_path, ["CPUExecutionProvider"], Tok())
+    assert s2.pad_token_id == 1 and s2.eos_token_id == 2

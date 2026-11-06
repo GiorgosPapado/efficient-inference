@@ -78,7 +78,7 @@ def test_shipped_configs_are_portable(path):
 
 def test_bert_config_keys():
     cfg = load_yaml(CONFIGS[0])
-    assert cfg["evaluate"]["subset_size"] > 0
+    assert cfg["evaluate"]["subset_size"] is None or cfg["evaluate"]["subset_size"] > 0
     assert cfg["benchmark"]["warmup"] >= 0 and cfg["benchmark"]["repeats"] >= 1
 
 
@@ -104,3 +104,30 @@ def test_markdown_table_and_write_results(tmp_path):
 def test_yaml_roundtrip_of_configs():
     for p in CONFIGS:
         assert yaml.safe_load(p.read_text(encoding="utf-8"))
+
+
+PERSONAL_PATH_NEEDLES = ("/data1", "/home/", "C:\\Users", "C:/Users", "giorgospap", "Sadassa")
+SKIP_DIRS = {".git", ".venv", "venv", "build", "dist", "runs", "models", "__pycache__", ".pytest_cache",
+             ".ruff_cache", "notebooks"}
+
+
+def test_no_personal_absolute_paths_in_sources_configs_readmes():
+    scanned = []
+    for p in ROOT.rglob("*"):
+        rel = p.relative_to(ROOT).parts
+        if not p.is_file() or any(x in SKIP_DIRS or x.endswith(".egg-info") for x in rel):
+            continue
+        if p.name in {"LEGACY_NOTES.md", "test_common.py"}:
+            continue
+        if p.suffix in {".py", ".yaml", ".yml", ".md", ".toml", ".txt"} or p.name == "Makefile":
+            scanned.append(p)
+    assert any(p.name == "pipeline.py" for p in scanned) and any(p.suffix == ".yaml" for p in scanned)
+    bad = [(str(p.relative_to(ROOT)), n) for p in scanned for n in PERSONAL_PATH_NEEDLES
+           if n in p.read_text(encoding="utf-8", errors="ignore")]
+    assert not bad, bad
+
+
+def test_notebooks_have_no_personal_paths():
+    for nb in ROOT.glob("*/notebooks/*.ipynb"):
+        text = nb.read_text(encoding="utf-8")
+        assert "/data1" not in text and "giorgospap" not in text, nb

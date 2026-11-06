@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from ort_common.config import apply_overrides, load_yaml
@@ -30,7 +31,11 @@ def main(argv: list[str] | None = None) -> int:
         if step == "export":
             print("exported to", pl.export_onnx(cfg))
         elif step == "optimise":
-            print("produced", {k: str(v) for k, v in pl.optimise(cfg).items()})
+            res = pl.optimise(cfg)
+            files = {k: str(v) for k, v in res["files"].items()}
+            print("produced", files)
+            md = "# Optimise checks\n\n```json\n" + json.dumps(res["checks"], indent=2) + "\n```"
+            print(write_results(results_dir, "optimise", {"files": files, "checks": res["checks"]}, md))
         elif step == "benchmark":
             res = pl.benchmark(cfg)
             print(write_results(results_dir, "benchmark", res, pl.benchmark_markdown(res)))

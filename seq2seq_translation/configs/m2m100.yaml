@@ -18,9 +18,11 @@ translate:
   tgt_lang: en
   max_new_tokens: 64
   smoke_text: "αυτή είναι μια πάρα πολύ δύσκολη μέρα"
-  # Output the notebook printed for this sentence (cells 3-4, 8); informational only, not asserted.
+  # `smoke` compares greedy output with HF generate(num_beams=1) (needs torch + transformers + PyTorch weights).
+  compare_with_hf: true
+  # Output the notebook printed for this sentence (cells 3-4, 8; beam search); informational only, not asserted.
   notebook_reference_output: "This is a very difficult day."
 benchmark:
   seed: 123
-  warmup: 3
-  repeats: 20
+  warmup: 3     # override with --set benchmark.warmup=N
+  repeats: 20   # override with --set benchmark.repeats=N

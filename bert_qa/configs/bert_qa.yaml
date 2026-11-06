@@ -3,6 +3,7 @@ model:
   # The notebook exported/optimised this pruned model (cell 9). The unpruned
   # madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2 was only a PyTorch baseline there (see LEGACY_NOTES.md).
   id: madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1
+  revision: null   # pin a Hub commit sha for reproducibility; the resolved hash is saved in export_info.json
 paths:
   onnx_dir: models/bert_onnx
   results_dir: runs/bert_qa
@@ -11,8 +12,12 @@ onnx:
   # fp16 is applied only when a GPU provider is active; otherwise dynamic int8 quantisation is used if enabled.
   fp16_on_gpu: true
   quantize_on_cpu: true
+  int8_per_channel: false         # per-channel weight quantisation; try it if int8 F1 drops
+  parity_tolerance: 1.0e-3        # max abs logit diff allowed, optimized.onnx vs model.onnx
+  fp16_parity_tolerance: 0.1      # max abs logit diff allowed, fp16 vs fp32 optimized (keep_io_types=True)
 runtime:
   # Preferred order; unavailable providers are dropped and CPUExecutionProvider is always appended.
+  # TensorRT is used for benchmark/evaluate only if listed; export and optimise never use it.
   providers: [TensorrtExecutionProvider, CUDAExecutionProvider, CPUExecutionProvider]
 benchmark:
   seed: 123
@@ -23,6 +28,12 @@ benchmark:
   question: Who was Jim Henson?
 evaluate:
   dataset: squad_v2
+  dataset_revision: null
   split: validation
   seed: 123
-  subset_size: 1000   # the notebook used 10000; a smaller default keeps CPU runs short
+  # null = the full validation split (needed for reportable numbers). The notebook used 10000;
+  # small values such as 1000 are a SMOKE setting only (flagged in evaluation.json).
+  subset_size: null
+  max_seq_len: 384     # QuestionAnsweringPipeline defaults, recorded in evaluation.json
+  doc_stride: 128
+  max_f1_drop: 1.0     # int8/fp16 rows are marked UNVERIFIED if F1 falls more than this below fp32
