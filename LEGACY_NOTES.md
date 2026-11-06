@@ -1,8 +1,11 @@
 # Legacy notes
 
 What was dropped or changed when the two source repos were merged. The notebooks under `*/notebooks/` are kept as
-they were (outputs stripped, source otherwise unchanged, so they still contain the original author's absolute
-paths such as `/data1/...` and `/home/...`); the scripts and configs contain only the working pipeline.
+they were (outputs stripped; source otherwise unchanged except that the personal absolute path prefixes
+`DATA_DIR` and `/home/user` were **scrubbed and replaced by the placeholder `DATA_DIR`** in the committed
+notebook sources, so those cells no longer point at real locations); the scripts and configs contain only the working
+pipeline. The original outputs are not in the committed notebooks; the cited cells' text outputs are in
+`results/cited_cells_outputs/` (source repo commits `4a17607` and `243fad8`).
 
 Cell indices are 0-based.
 
@@ -27,7 +30,7 @@ Changed or added (not in the notebook):
   `TensorrtExecutionProvider` and `use_gpu=True`.
 - Dynamic int8 quantisation (`onnxruntime.quantization.quantize_dynamic`) is new, used instead of fp16 when no GPU
   provider is active. The notebook had no quantisation. It has not been run.
-- Evaluation subset size is a config value (default 1000; notebook: 10000).
+- Evaluation subset size is a config value (default `null` = full validation split; notebook: 10000; 1000 is a smoke setting).
 - `truncation=True` is passed explicitly to the tokenizer (the notebook relied on the default and printed a warning).
 - Cell 31 produced a pandas `SettingWithCopyWarning`; no pandas is used in the scripts.
 
