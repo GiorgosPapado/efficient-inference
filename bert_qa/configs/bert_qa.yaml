@@ -1,0 +1,28 @@
+# All paths are relative to the directory the command is run from (normally the repo root).
+model:
+  # The notebook exported/optimised this pruned model (cell 9). The unpruned
+  # madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2 was only a PyTorch baseline there (see LEGACY_NOTES.md).
+  id: madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1
+paths:
+  onnx_dir: models/bert_onnx
+  results_dir: runs/bert_qa
+onnx:
+  model_type: bert
+  # fp16 is applied only when a GPU provider is active; otherwise dynamic int8 quantisation is used if enabled.
+  fp16_on_gpu: true
+  quantize_on_cpu: true
+runtime:
+  # Preferred order; unavailable providers are dropped and CPUExecutionProvider is always appended.
+  providers: [TensorrtExecutionProvider, CUDAExecutionProvider, CPUExecutionProvider]
+benchmark:
+  seed: 123
+  warmup: 10
+  repeats: 100
+  token_counts: [1, 64, 256, 512]
+  max_sequence_length: 512
+  question: Who was Jim Henson?
+evaluate:
+  dataset: squad_v2
+  split: validation
+  seed: 123
+  subset_size: 1000   # the notebook used 10000; a smaller default keeps CPU runs short

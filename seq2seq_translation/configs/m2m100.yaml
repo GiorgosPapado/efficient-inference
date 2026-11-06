@@ -1,0 +1,26 @@
+# All paths are relative to the directory the command is run from (normally the repo root).
+model:
+  id: facebook/m2m100_418M          # model id used in the notebook
+  # Optional local tokenizer directory (see seq2seq_translation/assets/README.md); null = load from the Hub.
+  tokenizer_dir: null
+paths:
+  onnx_dir: models/m2m100_onnx
+  results_dir: runs/seq2seq_translation
+export:
+  # Notebook cell 16 used no_post_process=True and output_attentions=True with the custom OnnxConfig.
+  output_attentions: true
+  no_post_process: true
+runtime:
+  # Preferred order; unavailable providers are dropped and CPUExecutionProvider is always appended.
+  providers: [CUDAExecutionProvider, CPUExecutionProvider]
+translate:
+  src_lang: el
+  tgt_lang: en
+  max_new_tokens: 64
+  smoke_text: "αυτή είναι μια πάρα πολύ δύσκολη μέρα"
+  # Output the notebook printed for this sentence (cells 3-4, 8); informational only, not asserted.
+  notebook_reference_output: "This is a very difficult day."
+benchmark:
+  seed: 123
+  warmup: 3
+  repeats: 20

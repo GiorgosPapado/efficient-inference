@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onnx-inference-optimization"
+version = "0.1.0"
+description = "ONNX Runtime inference optimisation experiments: BERT question answering and M2M100 translation"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pyyaml"]
+
+[project.optional-dependencies]
+# CPU-capable stack needed to actually run the pipelines (versions: see requirements.txt).
+ml = ["torch", "transformers", "optimum[onnxruntime]", "onnx", "datasets", "evaluate", "sentencepiece"]
+# GPU stack: replaces the CPU onnxruntime wheel.
+gpu = ["torch", "transformers", "optimum[onnxruntime-gpu]", "onnx", "datasets", "evaluate", "sentencepiece"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+bert-qa = "bert_qa.cli:main"
+seq2seq-translation = "seq2seq_translation.cli:main"
+
+[tool.setuptools]
+package-dir = { ort_common = "common/src/ort_common", bert_qa = "bert_qa/src/bert_qa", seq2seq_translation = "seq2seq_translation/src/seq2seq_translation" }
+packages = ["ort_common", "bert_qa", "seq2seq_translation"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["common/src", "bert_qa/src", "seq2seq_translation/src"]
+
+[tool.ruff]
+line-length = 120
+src = ["common/src", "bert_qa/src", "seq2seq_translation/src", "tests"]
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ort_common", "bert_qa", "seq2seq_translation"]
