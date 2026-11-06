@@ -1,0 +1,18 @@
+# Elastic transformer search space (maxima define the supernet). Choices must be <= the maxima.
+max_layers: 6
+max_heads: 8
+head_dim: 16            # attention inner dim = n_heads * head_dim, independent of d_model
+max_ffn: 512
+max_d_model: 128
+depth_choices: [2, 4, 6]
+heads_choices: [2, 4, 8]
+ffn_choices: [128, 256, 512]
+d_model_choices: [64, 96, 128]
+depth_mode: first       # first | evenly  (which supernet layers a depth-k subnet uses)
+input_len: 193
+in_channels: 8
+num_classes: 6
+stem_kernel: 8
+stem_stride: 4
+stem_padding: 2         # (193 + 4 - 8) // 4 + 1 = 48 tokens
+dropout: 0.1

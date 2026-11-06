@@ -95,7 +95,8 @@ selected sub-networks to ONNX for ONNX Runtime. This is a **from-scratch reprodu
 et al., ICLR 2020), **HAT** (Wang et al., ACL 2020) and **DynaBERT** (Hou et al., NeurIPS 2020); it does not reuse their
 code or weights and makes no claim to match their results.
 
-Status: **phase 1, the data pipeline, only.** There is no supernet, search or export yet, and no model results.
+Status: **phases 1-2: data pipeline, elastic supernet, standalone subnet extraction and ONNX export.** There is no
+training, evolutionary search or latency predictor yet, and no model results.
 
 First dataset: UCI "EMG Data for Gestures" (id 481), 36 subjects x 2 series of 8-channel Myo armband EMG, 6 core
 gestures plus "extended palm" for only 2 subjects. Licence CC BY 4.0. Cite: Lobov S., Krilova N., Kastalskiy I.,
@@ -119,6 +120,24 @@ the generated `data_report.md`. Sampling rate is measured from the Time column (
 Own data: any `X` (N, T, C) float32, `y` (N,) int, optional `subject` (N,) in an `.npz` (+ optional `.meta.json`) loads
 with `ofa_transformer.data.load_npz`; set `data.source_npz` to split and normalise it. The sibling project
 `vr-gesture-recognition` has `training/components/ml/src/export_npz.py` producing this format.
+
+### Search space and supernet (phase 2)
+
+Defined in `ofa_transformer/configs/search_space.yaml` (`elastic.SearchSpace`). Input (193, 8) goes through a strided
+Conv1d stem (kernel 8, stride 4, padding 2 -> 48 tokens), a learned positional embedding, pre-LN transformer blocks,
+mean pooling and a linear classifier. Maxima: 6 layers, d_model 128, 8 heads of head_dim 16, FFN 512 (1,205,126
+parameters). Choices: depth {2,4,6}, d_model {64,96,128}, heads {2,4,8} and FFN {128,256,512} **per layer**
+(~1e8 distinct archs). Smallest arch 58,118 parameters, largest 1,205,126 (analytic count equals the real count).
+
+- d_model is global (it is the residual width; per-layer widths would need projections and break weight sharing);
+  heads and FFN are per layer. The attention inner dim is n_heads*head_dim, independent of d_model.
+- Subnets use the leading slice of every weight (first channels / heads / FFN units). Attention is a own
+  implementation, not `nn.MultiheadAttention`.
+- Depth: `depth_mode: first` (default, as in OFA/DynaBERT: layers 0..k-1, nested subnets) or `evenly` (evenly spaced
+  layers).
+- `export.extract_subnet(supernet, arch)` copies the slice into a plain static module (fixed sequence length, no
+  slicing logic) that `export.export_onnx` writes with opset 17 and a dynamic batch axis. Tests check sliced vs
+  extracted output (<1e-5), gradients confined to the used slice, and ONNX Runtime CPU parity (<1e-4).
 
 ## Reproduce
 
