@@ -1,14 +1,17 @@
-# onnx-inference-optimization
+# efficient-inference
 
-Two experiments in speeding up transformer inference with ONNX Runtime, merged from two earlier notebook repos:
+Experiments in efficient transformer inference. The first two (ONNX Runtime) were merged from two earlier notebook
+repos (this repo was previously called `onnx-inference-optimization`); the third, `ofa_transformer/`, is new work:
 
 - `bert_qa/` - extractive question answering with a BERT-large SQuAD v2 model: ONNX export, ONNX Runtime transformer
   optimisation, fp16 conversion (GPU) or dynamic int8 quantisation (CPU), latency benchmark and SQuAD v2 evaluation.
 - `seq2seq_translation/` - M2M100 (418M) translation: ONNX export of encoder / decoder / decoder-with-past with a
   custom `OnnxConfig`, combined encoder + decoder session inference, latency benchmark and a smoke test.
+- `ofa_transformer/` - elastic transformer supernet (Once-for-All style) with evolutionary search, exported to ONNX.
+  Phase 1 (data pipeline) exists; see [ofa_transformer](#ofa_transformer-elastic-transformer-supernet).
 
 The original notebooks are kept (outputs stripped) under `*/notebooks/`. Pipeline code lives in `common/src/ort_common`
-(config, stats, provider selection, reports), `bert_qa/src/bert_qa` and `seq2seq_translation/src/seq2seq_translation`.
+(config, stats, provider selection, reports), `bert_qa/src/bert_qa`, `seq2seq_translation/src/seq2seq_translation` and `ofa_transformer/src/ofa_transformer`.
 What was dropped from the notebooks is listed in [LEGACY_NOTES.md](LEGACY_NOTES.md).
 
 > Status: the scripts have been unit-tested only (no models were downloaded and no benchmark was run). All numbers
@@ -83,6 +86,39 @@ unknown, and the provenance of cell 8 is ambiguous: it has no saved execution co
 whose saved output ends in an error after "Optimizing model...". These two numbers must not be read as "ONNX is slower
 than PyTorch" or the reverse. The optimised and combined-session experiments failed or have no saved results, so there
 are no numbers for them.
+
+## ofa_transformer: elastic transformer supernet
+
+Plan: train one weight-sharing transformer supernet whose depth, width, number of heads and FFN size can be varied
+("elastic"), search it with an evolutionary algorithm for sub-networks that meet a latency / size budget, and export the
+selected sub-networks to ONNX for ONNX Runtime. This is a **from-scratch reproduction inspired by Once-for-All** (Cai
+et al., ICLR 2020), **HAT** (Wang et al., ACL 2020) and **DynaBERT** (Hou et al., NeurIPS 2020); it does not reuse their
+code or weights and makes no claim to match their results.
+
+Status: **phase 1, the data pipeline, only.** There is no supernet, search or export yet, and no model results.
+
+First dataset: UCI "EMG Data for Gestures" (id 481), 36 subjects x 2 series of 8-channel Myo armband EMG, 6 core
+gestures plus "extended palm" for only 2 subjects. Licence CC BY 4.0. Cite: Lobov S., Krilova N., Kastalskiy I.,
+Kazantsev V., Makarov V.A., "Latent Factors Limiting the Performance of sEMG-Interfaces", Sensors 18(4):1122, 2018,
+doi:10.3390/s18041122; dataset DOI 10.24432/C5ZP5C (UCI Machine Learning Repository).
+
+```
+pip install -e ".[dev]"                       # phase 1 needs only numpy + pyyaml; ".[ofa]" adds torch/sklearn for later phases
+ofa-transformer prepare-data                  # or: python -m ofa_transformer.cli prepare-data [--config ...] [--set key=value]
+# -> runs/ofa_data/windows_{train,val,test}.npz (+ .meta.json) and data_report.{json,md}
+```
+
+`prepare-data` downloads the 16.9 MB zip once, outside the repo (`$EFFICIENT_INFERENCE_DATA`, else
+`%LOCALAPPDATA%/efficient-inference/data`, else `~/.cache/efficient-inference/data`), checks its size, records its
+sha256 in a json next to it and extracts it refusing unsafe zip paths. Data is never committed (`runs/` is ignored).
+Windows (default 200 ms, stride 100 ms; configurable in `ofa_transformer/configs/data.yaml`) never contain class 0
+("unmarked") or more than one class (`windowing.purity`), never span a timestamp gap, and all windows of a subject go to
+one split (subject-wise, seeded). Per-channel mean/std are fitted on the train split only. Real-data findings are in
+the generated `data_report.md`. Sampling rate is measured from the Time column (about 964 Hz, not stated by the source).
+
+Own data: any `X` (N, T, C) float32, `y` (N,) int, optional `subject` (N,) in an `.npz` (+ optional `.meta.json`) loads
+with `ofa_transformer.data.load_npz`; set `data.source_npz` to split and normalise it. The sibling project
+`vr-gesture-recognition` has `training/components/ml/src/export_npz.py` producing this format.
 
 ## Reproduce
 

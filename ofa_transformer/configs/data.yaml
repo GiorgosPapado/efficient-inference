@@ -1,0 +1,28 @@
+# prepare-data config. Paths are relative to the current directory unless data.data_dir is null (-> cache default).
+data:
+  # Where the downloaded zip + extracted files live (OUTSIDE the repo). null -> $EFFICIENT_INFERENCE_DATA or
+  # %LOCALAPPDATA%/efficient-inference/data (Windows) / ~/.cache/efficient-inference/data.
+  data_dir: null
+  url: https://archive.ics.uci.edu/static/public/481/emg+data+for+gestures.zip
+  expected_size: 17699840        # bytes of the zip as served on 2026-11-07; mismatch aborts
+  timeout_s: 60
+  # Or point at an existing npz (generic format, see data.py) instead of the UCI download: set source_npz.
+  source_npz: null
+
+windowing:
+  window_ms: 200
+  stride_ms: 100
+  target_hz: null                # null: index-based windows at the measured rate; number: resample each block to this rate
+  gap_ms: 100                    # a timestamp jump above this splits a recording into independent blocks
+  purity: 1.0                    # fraction of samples that must carry the window label (1.0: one class, no class 0)
+  classes: [1, 2, 3, 4, 5, 6]    # raw classes kept (class 7 was recorded for only 2 subjects); labels remapped to 0..K-1
+
+split:
+  # Over SUBJECTS. Floats are fractions, ints are counts (e.g. {train: 24, val: 6, test: 6}).
+  train: 0.7
+  val: 0.15
+  test: 0.15
+  seed: 0
+
+output:
+  out_dir: runs/ofa_data
