@@ -1,6 +1,6 @@
 # BERT QA - saved notebook outputs
 
-Source: `bert_optimization_benchmark.ipynb` (original clone `Bert-Optimization-Methods`), cell indices are 0-based; the numbers below are copied from the saved outputs of those cells and were not re-run. Hardware (GPU model, CPU) is **not recorded** in the outputs. Cell 5 shows `torch.cuda.is_available()` = True; cell 6/17 show available ORT providers `TensorrtExecutionProvider, CUDAExecutionProvider, AzureExecutionProvider, CPUExecutionProvider`. Cell 18 (session creation with providers `[Tensorrt, CUDA]`) has no saved execution count; the cell 9 / 28 ONNX models used `CUDAExecutionProvider`. Logs show torch 2.0.1+cu118 and an ORT log timestamp of 2023-10-10. Single run; no repeats/p95 recorded.
+Source: `bert_optimization_benchmark.ipynb`, cell indices are 0-based; the numbers below are copied from the saved outputs of those cells and were not re-run. Hardware (GPU model, CPU) is **not recorded** in the outputs. Cell 5 shows `torch.cuda.is_available()` = True; cell 6/17 show available ORT providers `TensorrtExecutionProvider, CUDAExecutionProvider, AzureExecutionProvider, CPUExecutionProvider`. Cell 18 (session creation with providers `[Tensorrt, CUDA]`) has no saved execution count; the cell 9 / 28 ONNX models used `CUDAExecutionProvider`. Logs show torch 2.0.1+cu118 and an ORT log timestamp of 2023-10-10. Single run; no repeats/p95 recorded.
 
 ## Latency, short fixed example (cells 12 and 19; `timeit` mean of 100 calls after 10 warmup calls; question "Who was Jim Henson?", context "Jim Henson was a nice puppet")
 

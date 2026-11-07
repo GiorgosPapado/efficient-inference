@@ -1,6 +1,6 @@
 # Outputs of cited cells (text only)
 
-Extracted from `onnx_optimization_methods.ipynb` at commit 243fad8 of the source repo `m2m_onnx_with_combined_sessions`. Cell indices are 0-based. Only code-cell outputs are included (stream text, text/plain results, error name/value); no source code, images or HTML. Personal paths replaced by DATA_DIR.
+Extracted from `onnx_optimization_methods.ipynb` (original notebook, outputs stripped in the committed copy). Cell indices are 0-based. Only code-cell outputs are included (stream text, text/plain results, error name/value); no source code, images or HTML. Personal paths replaced by DATA_DIR.
 
 ## Cell 0 (execution_count=1)
 First source line: `import time`

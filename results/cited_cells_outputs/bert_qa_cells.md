@@ -1,6 +1,6 @@
 # Outputs of cited cells (text only)
 
-Extracted from `bert_optimization_benchmark.ipynb` at commit 4a17607 of the source repo `Bert-Optimization-Methods`. Cell indices are 0-based. Only code-cell outputs are included (stream text, text/plain results, error name/value); no source code, images or HTML. Personal paths replaced by DATA_DIR.
+Extracted from `bert_optimization_benchmark.ipynb` (original notebook, outputs stripped in the committed copy). Cell indices are 0-based. Only code-cell outputs are included (stream text, text/plain results, error name/value); no source code, images or HTML. Personal paths replaced by DATA_DIR.
 
 ## Cell 5 (execution_count=9)
 First source line: `cuda_available = torch.cuda.is_available()`

@@ -1,6 +1,6 @@
 # M2M100 translation - saved notebook outputs
 
-Source: `onnx_optimization_methods.ipynb` (original clone `m2m_onnx_with_combined_sessions`); cell indices are 0-based. Numbers are copied from the saved outputs and were not re-run. Hardware (GPU model, CPU) is **not recorded**. Cell 5 lists available ORT providers `TensorrtExecutionProvider, CUDAExecutionProvider, AzureExecutionProvider, CPUExecutionProvider`; both pipelines were created with `device=0` (cells 3 and 7). The export logs (cells 9 and 16) show torch 2.1.1+cu121; the ORT log timestamp is 2023-11-22. Which ONNX Runtime provider the `ORTModelForSeq2SeqLM` pipeline actually used is not recorded.
+Source: `onnx_optimization_methods.ipynb`; cell indices are 0-based. Numbers are copied from the saved outputs and were not re-run. Hardware (GPU model, CPU) is **not recorded**. Cell 5 lists available ORT providers `TensorrtExecutionProvider, CUDAExecutionProvider, AzureExecutionProvider, CPUExecutionProvider`; both pipelines were created with `device=0` (cells 3 and 7). The export logs (cells 9 and 16) show torch 2.1.1+cu121; the ORT log timestamp is 2023-11-22. Which ONNX Runtime provider the `ORTModelForSeq2SeqLM` pipeline actually used is not recorded.
 
 Model: `facebook/m2m100_418M`. Input (cell 0): `αυτή είναι μια πάρα πολύ δύσκολη μέρα` (Greek, `translation_el_to_en` pipeline).
 

@@ -1,11 +1,11 @@
 # Legacy notes
 
-What was dropped or changed when the two source repos were merged. The notebooks under `*/notebooks/` are kept as
+What was dropped or changed when the two earlier sets of notebooks were consolidated into this repo. The notebooks under `*/notebooks/` are kept as
 they were (outputs stripped; source otherwise unchanged except that the personal absolute path prefixes
 `DATA_DIR` and `/home/user` were **scrubbed and replaced by the placeholder `DATA_DIR`** in the committed
 notebook sources, so those cells no longer point at real locations); the scripts and configs contain only the working
 pipeline. The original outputs are not in the committed notebooks; the cited cells' text outputs are in
-`results/cited_cells_outputs/` (source repo commits `4a17607` and `243fad8`).
+`results/cited_cells_outputs/`.
 
 Cell indices are 0-based.
 
@@ -62,5 +62,5 @@ Changed or added (not in the notebook):
   generation loop (cells 19-22 failed). `inference.py` implements a greedy loop with `encoder_model.onnx` and
   `decoder_model.onnx` (no KV cache). The notebook's pipelines used the default generation config (num_beams=5 in the
   shipped `generation_config.json`); greedy decoding can give different translations. Not run against a real export.
-- Tokenizer and config files that were checked into the source clone are not copied; see
+- Tokenizer and config files that were checked into the earlier notebook clone are not copied; see
   `seq2seq_translation/assets/README.md`.
