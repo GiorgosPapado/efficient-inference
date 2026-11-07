@@ -8,7 +8,8 @@ repos (this repo was previously called `onnx-inference-optimization`); the third
 - `seq2seq_translation/` - M2M100 (418M) translation: ONNX export of encoder / decoder / decoder-with-past with a
   custom `OnnxConfig`, combined encoder + decoder session inference, latency benchmark and a smoke test.
 - `ofa_transformer/` - elastic transformer supernet (Once-for-All style) with evolutionary search, exported to ONNX.
-  Phase 1 (data pipeline) exists; see [ofa_transformer](#ofa_transformer-elastic-transformer-supernet).
+  Data pipeline, supernet training, evaluation, latency table and predictor, search adapter and
+  study driver exist; see [ofa_transformer](#ofa_transformer-elastic-transformer-supernet).
 
 The original notebooks are kept (outputs stripped) under `*/notebooks/`. Pipeline code lives in `common/src/ort_common`
 (config, stats, provider selection, reports), `bert_qa/src/bert_qa`, `seq2seq_translation/src/seq2seq_translation` and `ofa_transformer/src/ofa_transformer`.
@@ -95,8 +96,10 @@ selected sub-networks to ONNX for ONNX Runtime. This is a **from-scratch reprodu
 et al., ICLR 2020), **HAT** (Wang et al., ACL 2020) and **DynaBERT** (Hou et al., NeurIPS 2020); it does not reuse their
 code or weights and makes no claim to match their results.
 
-Status: **phases 1-2: data pipeline, elastic supernet, standalone subnet extraction and ONNX export.** There is no
-training, evolutionary search or latency predictor yet, and no model results.
+Status: the code covers the data pipeline, the elastic supernet, standalone subnet extraction and ONNX export,
+supernet and standalone training (`train-supernet`, `train-standalone`), guarded test-split scoring (`evaluate`), the CPU
+latency table and latency predictor (`build-latency-table`, `fit-latency-predictor`), the evolutionary-search adapter
+(`search`) and a multi-seed study driver (`study`). No model results are reported here.
 
 First dataset: UCI "EMG Data for Gestures" (id 481), 36 subjects x 2 series of 8-channel Myo armband EMG, 6 core
 gestures plus "extended palm" for only 2 subjects. Licence CC BY 4.0. Cite: Lobov S., Krilova N., Kastalskiy I.,
@@ -310,7 +313,8 @@ visible). Freeze an environment after a successful run if you need reproducibili
 
 Extras: `ml` (CPU), `gpu` (needs a matching CUDA/cuDNN setup) and `dev` (pytest, ruff). **`ml` and `gpu` are mutually
 exclusive** because they pull different onnxruntime wheels (`onnxruntime` vs `onnxruntime-gpu`); installing both gives
-a broken environment. For a CPU-only machine, install the small CPU torch wheel first:
+a broken environment. The same applies to `thermal` and `spatial` (CPU `onnxruntime`) versus
+`gpu` or `ofa-cuda-latency` (`onnxruntime-gpu`) in one environment. For a CPU-only machine, install the small CPU torch wheel first:
 `pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `pip install ".[ml,dev]"`; GPU users pick
 the CUDA wheel index matching their driver (`https://download.pytorch.org/whl/cuXXX`).
 
