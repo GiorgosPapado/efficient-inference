@@ -1,0 +1,34 @@
+# Paths are relative to the directory the command is run from (normally the repo root).
+# Download the ONNX files yourself (Hugging Face: voxreality/rgb_language_cap_onnx and rgb_language_vqa_onnx);
+# nothing is downloaded by this module. TODO(author): confirm the actual file layout / variant file names on the Hub.
+paths:
+  results_dir: runs/spatial_captioning
+runtime:
+  providers: [CUDAExecutionProvider, CPUExecutionProvider]   # unavailable ones are dropped, CPU always appended
+caption:
+  # One directory per variant, each holding encoder / decoder / decoder_with_past (*_model.onnx or *.onnx).
+  # Variants whose files are missing are reported as "missing". Each dir may also hold config.json.
+  variants:
+    fp32: models/rgb_language_cap_onnx
+    fp16: models/rgb_language_cap_onnx_fp16
+    int8: models/rgb_language_cap_onnx_int8
+  reference: fp32
+  files: {}                       # optional explicit names, e.g. {encoder: encoder_model.onnx}
+  decoder_start_token_id: null    # null: read from <variant>/config.json (error if absent)
+  eos_token_id: null              # used by compare-variants only; benchmarks ignore EOS for equal step counts
+  steps: 16
+# Directory holding the model's own preprocessor_config.json (null: the reference variant directory).
+preprocessor_dir: null
+data:
+  images: []                      # image file paths; empty: seeded synthetic noise images
+  n_synthetic: 3
+  synthetic_size: 256
+vqa:
+  model_dir: models/rgb_language_vqa_onnx
+  file: model.onnx
+  dynamic_dim: 8                  # size used for dynamic axes other than batch
+  inputs: {}                      # per-input overrides, e.g. {input_ids: {shape: [1, 16], fill: 1}}
+benchmark:
+  seed: 123
+  warmup: 3
+  repeats: 20
