@@ -21,7 +21,11 @@ gpu = [
   "datasets", "evaluate", "sentencepiece", "pandas",
 ]
 # Phase 1 of ofa_transformer only needs numpy + pyyaml; torch/sklearn are for the supernet phases.
-ofa = ["torch>=2.2", "numpy", "scikit-learn", "pyyaml"]
+# build-latency-table needs onnx + onnxruntime (CPU) and scipy (spearmanr).
+# `ofa` and `ofa-cuda-latency` are MUTUALLY EXCLUSIVE in one environment: onnxruntime and onnxruntime-gpu
+# install the same module. Use `ofa-cuda-latency` only in the separate CUDA-latency env (GPU_GUIDE.md section 10).
+ofa = ["torch>=2.2", "numpy", "scikit-learn", "scipy", "pyyaml", "onnx", "onnxruntime"]
+ofa-cuda-latency = ["torch>=2.2", "numpy", "scikit-learn", "scipy", "pyyaml", "onnx", "onnxruntime-gpu"]
 # thermal_detection: SSDLite (torchvision) fine-tune + ONNX/INT8 pipeline. Install torch/torchvision per pytorch.org for CUDA.
 thermal = ["onnx", "onnxruntime", "numpy", "pillow", "pyyaml", "torch>=2.2", "torchvision"]
 spatial = ["onnx", "onnxruntime", "numpy", "pillow", "pyyaml"]

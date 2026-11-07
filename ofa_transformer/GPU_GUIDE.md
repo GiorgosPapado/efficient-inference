@@ -2,8 +2,7 @@
 
 How to run the `ofa_transformer` experiments on the GPU. All commands are run from the repository root in
 PowerShell. Every command and flag below was checked against `ofa_transformer/src/ofa_transformer/cli.py` and the
-configs in `ofa_transformer/configs/`. Items that do not exist yet are marked **PENDING**.
-
+configs in `ofa_transformer/configs/`.
 ## Ground rules
 
 - **Training happens once, on the GPU.** The CPU path exists for sanity checks (tests, a tiny smoke run), not for
@@ -31,7 +30,7 @@ example `cu126`; check https://pytorch.org/get-started/locally/ for the current 
 python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
-Then the project, with the `ofa` extra (torch is already satisfied, so pip keeps the CUDA build; if it reinstalls
+Then the project, with the `ofa` extra (includes `onnx`, `onnxruntime` and `scipy` for the latency table; torch is already satisfied, so pip keeps the CUDA build; if it reinstalls
 a CPU torch, repeat the previous command with `--force-reinstall`):
 
 ```powershell
@@ -48,9 +47,9 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda
 ```
 
 Expected: a version ending in `+cuXXX`, `True`, and the RTX 3060 name. If `False`, you have a CPU wheel or a
-driver problem; fix it before continuing. Note that `device: auto` in `train.yaml` silently falls back to CPU (with a
-warning) when CUDA is missing, so check the run's `metrics.json` (`env`/`device`) afterwards, or force it with
-`--set device=cuda`.
+driver problem; fix it before continuing. Note that `device: auto` in `train.yaml` falls back to CPU silently (only an
+explicit `device: cuda` warns) when CUDA is missing, so check the run's `metrics.json` (`env.device`) afterwards, or
+force it with `--set device=cuda`.
 
 Run the tests once as a sanity check (CPU is fine here): `python -m pytest tests -q`.
 
@@ -113,7 +112,22 @@ For results you intend to report, use several seeds (one run per seed, ids `main
 ofa-transformer train-supernet --set device=cuda --set run.id=main --seeds 0 1 2
 ```
 
-`--seeds` cannot be combined with `--resume`.
+`--seeds` cannot be combined with `--resume`. After `--seeds`, there is no `runs/ofa_train/main/` any more: the run
+dirs are `main-seed<k>`, so later steps (search, latency) must point `checkpoint=` at e.g.
+`runs/ofa_train/main-seed0/supernet_best.pt`.
+
+For a multi-seed x multi-split-seed study with one report (`<run.out_dir>/<run.id>-study/study_report.md`):
+
+```powershell
+ofa-transformer study --set device=cuda --set run.id=study --seeds 0 1 2 --split-seeds 0 1 --data-root runs/ofa_study_data
+```
+
+`--seeds` and `--split-seeds` are required. `--data-root` must already hold prepared data as `split<k>/` (one
+directory per split seed, e.g. `runs/ofa_study_data/split0`); `study` does not run `prepare-data` itself (run
+`prepare-data` once per split seed with `--set split.seed=<k> --set output.out_dir=runs/ofa_study_data/split<k>`).
+Optional: `--archs <spec> ...` (standalone baselines trained in every cell; `min`, `max`, `random:SEED` or a file),
+`--variant {ce_only,with_kd,compute_matched}` (default `compute_matched`), `--config` (default `train.yaml`).
+Numbers are on the selection-validation split, not test.
 
 ## 6. Latency table and predictor (CPU, on purpose)
 
@@ -129,21 +143,24 @@ arch order over `measure.rounds` to reduce drift. Outputs: `runs/ofa_latency/lat
 
 ## 7. Evolutionary search
 
-**PENDING.** The search core exists (`ofa_transformer/src/ofa_transformer/search.py`, documented in
-`ofa_transformer/SEARCH.md`, template `ofa_transformer/configs/search.yaml`), but at the time of writing
-`ofa-transformer` has **no `search` subcommand** and the accuracy adapter that plugs the real supernet into the
-search is described in `SEARCH.md` as "a later step". Do not run a search command until it is added; then fill in the
-exact command here from `ofa-transformer search --help`. Until then, you can still pick archs by hand (see below).
+Requirements: `prepare-data` was run with `--set split.search_val_subjects=N` (N > 0, section 3) and the supernet was
+(re)trained on that data, plus the latency predictor from section 6 exists.
 
-When it lands, check that `search.yaml` paths match the training outputs (see mismatches in the project notes:
-the template says `checkpoint: runs/ofa_train/last.pt` and `data_dir: data/ofa`, while training writes
-`runs/ofa_train/<id>/supernet_best.pt` and data lives in `runs/ofa_data`), and that the search uses the
-`search_val` split, not `test`.
+```powershell
+ofa-transformer search --set checkpoint=runs/ofa_train/main/supernet_best.pt
+```
+
+Flags: `--config` (default `ofa_transformer/configs/search.yaml`) and repeatable `--set KEY=VALUE`. The template
+already points to `runs/ofa_train/main/supernet_best.pt`, `data_dir: runs/ofa_data`,
+`predictor: runs/ofa_latency/predictor.json`, `split: search_val`, outputs to `runs/ofa_search`. If you trained with
+`--seeds`, the run dirs are `main-seed<k>`, so you must override `checkpoint=` (for example
+`--set checkpoint=runs/ofa_train/main-seed0/supernet_best.pt`). Budgets come from `budgets` or the
+`latency_quantiles` in the config. Details: `ofa_transformer/SEARCH.md`. Confirm the search uses `search_val`, not
+`test`.
 
 ## 8. Standalone retraining (fair baselines)
 
-`--arch` takes `min`, `max`, `random:SEED`, or the path to a json/yaml arch file (the winners from the search once
-`search` exists). Variants: `ce_only` (default), `with_kd` (needs `--teacher`), `compute_matched`.
+`--arch` takes `min`, `max`, `random:SEED`, or the path to a json/yaml arch file (e.g. the winners from `search`). Variants: `ce_only` (default), `with_kd` (needs `--teacher`), `compute_matched`.
 
 ```powershell
 ofa-transformer train-standalone --set device=cuda --set run.id=sa-max-ce --arch max
@@ -176,15 +193,15 @@ conflict (they install the same module), so do not install it in `.venv-gpu`. Us
 python -m venv .venv-ortgpu
 .\.venv-ortgpu\Scripts\Activate.ps1
 python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
-python -m pip install -e ".[ofa]"
-python -m pip install onnxruntime-gpu     # NOT onnxruntime; pick the build matching your CUDA/cuDNN per the ORT docs
+python -m pip install -e ".[ofa-cuda-latency]"   # same deps as `ofa` but onnxruntime-gpu; never combine with `ofa` in one env
+# if the default onnxruntime-gpu build does not match your CUDA/cuDNN, install the right one per the ORT docs
 python -c "import onnxruntime as o; print(o.get_available_providers())"   # must list CUDAExecutionProvider
 ofa-transformer build-latency-table --set out_dir=runs/ofa_latency_cuda --set cache_dir=runs/ofa_latency_cuda/onnx
 ```
 
 Note: the ORT CPU timings taken in this environment come from the `onnxruntime-gpu` wheel's CPU provider; keep the
-reported CPU latency from the CPU-only environment and use this run only for the CUDA column. Whether `onnx` is
-installed by the `ofa` extra is not guaranteed; if the export complains, `pip install onnx`.
+reported CPU latency from the CPU-only environment and use this run only for the CUDA column. The `ofa` and
+`ofa-cuda-latency` extras are mutually exclusive in one environment (CPU `onnxruntime` vs `onnxruntime-gpu`).
 
 ## Results-reporting checklist
 
