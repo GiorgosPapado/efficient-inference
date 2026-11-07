@@ -1,6 +1,7 @@
-# Evolutionary architecture search (phase 5)
+# Evolutionary architecture search
 
-Module: `ofa_transformer/src/ofa_transformer/search.py`. Config template: `configs/search.yaml`.
+Module: `ofa_transformer/src/ofa_transformer/search.py`. Config template: `ofa_transformer/src/ofa_transformer/configs/search.yaml` (packaged; the legacy
+`ofa_transformer/configs/search.yaml` path is resolved to it from any working directory).
 The core is torch-free and decoupled from training: the accuracy oracle is injected as a callable.
 
 ## Algorithm
@@ -58,7 +59,8 @@ predictor's `onnx_bytes_fit` (default 4 bytes/param).
 The adapter lives in `ofa_transformer/search_adapter.py` (needs torch):
 
 ```python
-def build_accuracy_fn(checkpoint, data_dir, split="search_val") -> AccuracyFn: ...
+def build_accuracy_fn(checkpoint, data_dir, split="search_val", *, device="cpu", batch_size=512,
+                      allow_select_val=False) -> AccuracyFn: ...
 ```
 
 It loads the supernet (`weights_only`), activates each sub-architecture and returns `{"accuracy", "per_subject"}`
@@ -71,12 +73,13 @@ Guards:
 - The checkpoint is bound to the data: npz sha256 of train/val/the chosen split, all subject lists and the
   normaliser statistics must equal the ones stored at training time, otherwise `DataMismatchError`. A checkpoint
   without a data identity is refused.
-- Only `search_val` (default) and `val` are accepted. `train` and `test` raise `ValueError`; the test npz is never
+- Only `search_val` (default) and `val` are accepted, and `val` only with `allow_select_val=True` (config key
+  `allow_select_val: true`); otherwise it raises `ValueError`. `train` and `test` raise `ValueError`; the test npz is never
   opened (its hash is only compared through `data_manifest.json`) and the test ledger is never touched.
 - `search_val` exists only if `prepare-data` ran with `split.search_val_subjects > 0` before training.
   `val` is the select split used for checkpoint selection, so scores on it are more optimistic.
 
-CLI (`configs/search.yaml`, any value overridable with `--set`):
+CLI (`search.yaml`, any value overridable with `--set`):
 
 ```
 ofa-transformer search --config ofa_transformer/configs/search.yaml \
