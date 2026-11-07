@@ -40,6 +40,7 @@ from .supernet import ElasticSupernet
 UNLOCK_ORDER = ("depth", "ffn", "heads", "d_model")
 VARIANTS = ("ce_only", "with_kd", "compute_matched")
 MATCH_MODES = ("passes", "flops")
+EPOCH_RATIO_WARN = 5.0
 
 # Stated verbatim in every generated report. `val` is the SELECT split (checkpoint choice); `search_val` is the
 # SEARCH split (architecture search); `test` is touched once by `evaluate`.
@@ -52,7 +53,8 @@ WINNERS_CURSE = ("Winner's curse: any number on a split that was used to pick th
                  "standalone retraining.")
 
 DEFAULTS: dict[str, Any] = {
-    "seed": 0, "device": "auto", "num_workers": 0, "batch_size": 128, "grad_clip": 1.0, "weight_decay": 0.01,
+    "seed": 0, "device": "auto", "device_strict": False, "num_workers": 0, "batch_size": 128,
+    "grad_clip": 1.0, "weight_decay": 0.01,
     "data": {"dir": "runs/ofa_data"},
     "search_space": "ofa_transformer/configs/search_space.yaml",
     "run": {"out_dir": "runs/ofa_train", "id": None},
@@ -65,6 +67,7 @@ DEFAULTS: dict[str, Any] = {
     "val": {"n_random_archs": 8, "arch_seed": 1234, "batch_size": 512, "bootstrap": 1000},
     "standalone": {"epochs": None, "lr": None, "warmup_epochs": None, "variant": "ce_only", "teacher": None,
                    "init": "supernet_slice", "match": "passes"},
+    "train": {"supernet_eval_archs": []},
     "test": {"ledger": "runs/test_ledger.jsonl", "max_archs": 5},
 }
 
@@ -97,6 +100,10 @@ def resolve_config(cfg: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("amp.dtype must be bf16 or fp16")
     if cfg["device"] not in ("auto", "cpu", "cuda"):
         raise ValueError("device must be auto, cpu or cuda")
+    if not isinstance(cfg["device_strict"], bool):
+        raise ValueError("device_strict must be true or false")
+    if not isinstance(cfg["train"]["supernet_eval_archs"], list):
+        raise ValueError("train.supernet_eval_archs must be a list of arch specs")
     if cfg["standalone"]["variant"] not in VARIANTS:
         raise ValueError(f"standalone.variant must be one of {VARIANTS}")
     if cfg["standalone"]["match"] not in MATCH_MODES:
@@ -115,11 +122,16 @@ def load_space(cfg: dict[str, Any]) -> SearchSpace:
     return SearchSpace(**ss) if isinstance(ss, dict) else SearchSpace.from_yaml(ss)
 
 
-def pick_device(name: str) -> torch.device:
+def pick_device(name: str, strict: bool = False) -> torch.device:
+    """Resolve the device. Default (``strict=False``): ``cuda`` without CUDA warns and falls back to CPU.
+    With ``strict=True`` (config ``device_strict: true``) that case raises RuntimeError instead, so a GPU run can
+    never silently become a (much slower, differently-AMP'd) CPU run."""
     if name == "cpu":
         return torch.device("cpu")
     if torch.cuda.is_available():
         return torch.device("cuda")
+    if name == "cuda" and strict:
+        raise RuntimeError("device=cuda requested with device_strict=true but CUDA is unavailable")
     if name == "cuda":
         warnings.warn("device=cuda requested but CUDA is unavailable; falling back to CPU", stacklevel=2)
     return torch.device("cpu")
@@ -497,7 +509,7 @@ def _loader_state(loader: DataLoader) -> torch.Tensor:
 def train_supernet(cfg: dict[str, Any], resume: str | Path | None = None) -> dict[str, Any]:
     cfg = resolve_config(cfg)
     t0 = time.time()
-    space, device = load_space(cfg), pick_device(cfg["device"])
+    space, device = load_space(cfg), pick_device(cfg["device"], bool(cfg["device_strict"]))
     seed = int(cfg["seed"])
     seed_everything(seed)
     train_ds, val_ds, ident = load_data(cfg)
@@ -607,7 +619,15 @@ def train_supernet(cfg: dict[str, Any], resume: str | Path | None = None) -> dic
     bnet.load_state_dict(load_checkpoint(run / "supernet_best.pt", ("supernet",), str(device))["model"])
     preds = val_predictions(bnet, val_ds, eval_archs, device, vbs)
     teacher = state["teacher"]
-    metrics = {"kind": "supernet", "run_dir": str(run), "device": str(device), "amp": amp.on,
+    # val accuracy of requested archs inside the SELECTED supernet; select_val only, never test
+    at_archs = {str(spec): float(classification_metrics(
+        val_ds.y, predict(bnet, val_ds, parse_arch(str(spec), space), device, vbs), n_cls)["accuracy"])
+        for spec in cfg["train"]["supernet_eval_archs"]}
+    fin = history[-1]
+    metrics = {"kind": "supernet", "supernet_val_acc_at_archs": at_archs,
+               "final_epoch": {"epoch": fin["epoch"], "val_acc_max": fin["val_acc_max"],
+                               "val_acc_min": fin["val_acc_min"], "val_acc_mean": fin["val_acc_mean"]},
+               "run_dir": str(run), "device": str(device), "amp": amp.on,
                "env": env_info(device), "seed": seed, "wall_time_s": time.time() - t0, "epochs": len(history),
                "best": best, "final": history[-1],
                "best_val_ci": val_confidence_intervals(preds, val_ds, n_cls, int(cfg["val"]["bootstrap"]), seed),
@@ -776,8 +796,10 @@ def standalone_epochs(cfg: dict[str, Any], steps_per_epoch: int, space: SearchSp
 
             sup = supernet_train_macs(cfg, space, steps_per_epoch)
             epochs = max(1, math.ceil(sup / (steps_per_epoch * count_macs(space, arch))))
-            info.update({"supernet_train_macs": 3 * sup, "standalone_train_macs": 3 * epochs * steps_per_epoch
-                         * count_macs(space, arch)})
+            sup_epochs = sum(int(s["epochs"]) for s in cfg["stages"])
+            info.update({"epoch_ratio": epochs / sup_epochs, "supernet_epochs": sup_epochs,
+                         "supernet_train_macs": 3 * sup,
+                         "standalone_train_macs": 3 * epochs * steps_per_epoch * count_macs(space, arch)})
         else:
             epochs = math.ceil(sup_passes / steps_per_epoch)
     else:
@@ -801,7 +823,7 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
         cfg["standalone"]["teacher"] = str(teacher)
     variant = cfg["standalone"]["variant"]
     t0 = time.time()
-    space, device = load_space(cfg), pick_device(cfg["device"])
+    space, device = load_space(cfg), pick_device(cfg["device"], bool(cfg["device_strict"]))
     arch = parse_arch(arch_spec, space)
     seed, n_cls = int(cfg["seed"]), space.num_classes
     seed_everything(seed)
@@ -819,6 +841,17 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
     else:
         model = StaticSubnet(space, arch).to(device)
     model.train()
+    flops_matched = None
+    if "supernet_train_macs" in passes:
+        # uncapped by design (formula unchanged): log ratio and both MAC totals; warn when small archs get >5x epochs
+        flops_matched = {k: passes[k] for k in ("epoch_ratio", "supernet_epochs", "supernet_train_macs",
+                                                "standalone_train_macs")}
+        flops_matched["standalone_epochs"] = epochs
+        flops_matched["ratio_warn_threshold"] = EPOCH_RATIO_WARN
+        flops_matched["ratio_exceeds_threshold"] = passes["epoch_ratio"] > EPOCH_RATIO_WARN
+        if flops_matched["ratio_exceeds_threshold"]:
+            warnings.warn(f"FLOP-matched standalone gets {passes['epoch_ratio']:.1f}x the supernet's epochs "
+                          f"(> {EPOCH_RATIO_WARN:g}x); the comparison is not epoch-matched", stacklevel=2)
 
     t_fn, t_info, t_val = None, None, None
     if variant == "with_kd":
@@ -869,7 +902,9 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
     metrics = {"kind": "standalone", "variant": variant, "run_dir": str(run), "arch": arch.to_dict(),
                "arch_spec": arch_spec, "device": str(device), "env": env_info(device), "seed": seed,
                "wall_time_s": time.time() - t0, "epochs": epochs, "passes": passes, "best": best,
-               "final": history[-1], "best_val_ci": ci, "params": count_parameters(model),
+               "final": history[-1], "flops_matched": flops_matched,
+               "final_epoch": {"epoch": history[-1]["epoch"], "val_acc": history[-1]["val_acc"],
+                               "val_f1": history[-1]["val_f1"]}, "best_val_ci": ci, "params": count_parameters(model),
                "init": sa["init"], "teacher": t_info, "teacher_val": t_val, "test_split_used": False,
                "class_support": {"train": class_support(train_ds, n_cls), "val": class_support(val_ds, n_cls)},
                "data_identity": ident, "selection": "best val accuracy (select_val split)",
@@ -932,7 +967,7 @@ def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict
     bs = int(cfg["val"]["batch_size"])
     results = []
     if ck["kind"] == "supernet":
-        net = ElasticSupernet(space).to(pick_device(cfg["device"]))
+        net = ElasticSupernet(space).to(pick_device(cfg["device"], bool(cfg["device_strict"])))
         net.load_state_dict(ck["model"])
         device = next(net.parameters()).device
         for spec in specs:
@@ -940,7 +975,7 @@ def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict
             m = score(net, test, arch, device, space.num_classes, bs)
             results.append({"arch_spec": spec, "arch": arch.to_dict(), "params": space.count_parameters(arch), **m})
     else:
-        device = pick_device(cfg["device"])
+        device = pick_device(cfg["device"], bool(cfg["device_strict"]))
         arch = ArchConfig.from_dict(ck["arch"])
         model = StaticSubnet(space, arch).to(device)
         model.load_state_dict(ck["model"])
@@ -966,6 +1001,21 @@ def run_report_markdown(m: dict[str, Any]) -> str:
     else:
         lines += [f"Variant {m['variant']}, arch {m['arch_spec']}, {m['epochs']} epochs; selected epoch "
                   f"{b['epoch']}: select_val accuracy {b['val_acc']:.4f}.", "", f"Budget accounting: {m['passes']}"]
+        if m["passes"].get("match") == "passes":
+            lines += ["", "Budget matching is by forward/backward passes, NOT by FLOPs."]
+        fm = m.get("flops_matched")
+        if fm and fm["ratio_exceeds_threshold"]:
+            lines += ["", f"WARNING: FLOP matching gave this arch {fm['epoch_ratio']:.1f}x the supernet's epochs "
+                      f"({fm['standalone_epochs']} vs {fm['supernet_epochs']}; threshold "
+                      f"{fm['ratio_warn_threshold']:g}x); the epoch budget is far from the supernet's."]
+    fe = m["final_epoch"]
+    fin = (f"mean subnet {fe['val_acc_mean']:.4f}, max {fe['val_acc_max']:.4f}, min {fe['val_acc_min']:.4f}"
+           if m["kind"] == "supernet" else f"{fe['val_acc']:.4f}")
+    lines += ["", f"Final epoch ({fe['epoch']}) select_val accuracy (not selected): {fin}.",
+              "", "Selection asymmetry: the supernet keeps the best epoch by mean accuracy over several archs, the "
+              "standalone keeps the best epoch for its own single arch on select_val, so the standalone enjoys a "
+              "larger selection advantage (winner's-curse inflation). Compare best-vs-best only with this in mind; "
+              "the final-epoch numbers are the unselected like-for-like point."]
     lines += ["", "These are select_val numbers (optimistic, the checkpoint was chosen on them), not test results.",
               "", SPLIT_USAGE, "", WINNERS_CURSE, ""]
     return "\n".join(lines)
