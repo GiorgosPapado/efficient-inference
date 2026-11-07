@@ -127,6 +127,20 @@ def test_combined_session_with_tiny_graph(tmp_path):
     assert Tok.src_lang is None  # shared tokenizer class not mutated
     _, timing = s.translate_timed("x", "el", "en", max_new_tokens=5)
     assert timing["input_tokens"] == 2 and timing["decoder_steps"] == 1 and timing["generated_tokens"] == 1
+    asked = []
+    real = s.decoder.run
+
+    class Spy:
+        def __getattr__(self, n):
+            return getattr(s.decoder, n)
+
+        def run(self, names, feed):
+            asked.append(names)
+            return real(names, feed)
+
+    s.decoder = Spy()
+    s.translate("x", "el", "en", max_new_tokens=5)
+    assert asked and all(a == ["logits"] for a in asked)  # only logits are computed per step
     with pytest.raises(FileNotFoundError):  # ids not given and no config.json
         CombinedSeq2SeqSession(tmp_path, ["CPUExecutionProvider"], Tok())
     (tmp_path / "config.json").write_text('{"decoder_start_token_id": 2, "eos_token_id": 2, "pad_token_id": 1}')

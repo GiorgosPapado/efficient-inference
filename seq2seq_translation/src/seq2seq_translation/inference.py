@@ -117,7 +117,7 @@ class CombinedSeq2SeqSession:
                 encoder_hidden_states=hidden,
                 encoder_attention_mask=mask,
             )
-            logits = self.decoder.run(None, dec_feed)[self._logits_idx]
+            logits = self.decoder.run(["logits"], dec_feed)[0]
             steps += 1
             nxt = int(np.argmax(logits[0, -1]))
             out.append(nxt)
