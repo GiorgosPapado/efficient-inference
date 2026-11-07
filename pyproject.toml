@@ -24,6 +24,7 @@ gpu = [
 ofa = ["torch>=2.2", "numpy", "scikit-learn", "pyyaml"]
 # thermal_detection: SSDLite (torchvision) fine-tune + ONNX/INT8 pipeline. Install torch/torchvision per pytorch.org for CUDA.
 thermal = ["onnx", "onnxruntime", "numpy", "pillow", "pyyaml", "torch>=2.2", "torchvision"]
+spatial = ["onnx", "onnxruntime", "numpy", "pillow", "pyyaml"]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
@@ -31,22 +32,23 @@ bert-qa = "bert_qa.cli:main"
 seq2seq-translation = "seq2seq_translation.cli:main"
 ofa-transformer = "ofa_transformer.cli:main"
 thermal-detection = "thermal_detection.cli:main"
+spatial-captioning = "spatial_captioning.cli:main"
 
 [tool.setuptools]
-package-dir = { ort_common = "common/src/ort_common", bert_qa = "bert_qa/src/bert_qa", seq2seq_translation = "seq2seq_translation/src/seq2seq_translation", ofa_transformer = "ofa_transformer/src/ofa_transformer", thermal_detection = "thermal_detection/src/thermal_detection" }
-packages = ["ort_common", "bert_qa", "seq2seq_translation", "ofa_transformer", "thermal_detection"]
+package-dir = { ort_common = "common/src/ort_common", bert_qa = "bert_qa/src/bert_qa", seq2seq_translation = "seq2seq_translation/src/seq2seq_translation", ofa_transformer = "ofa_transformer/src/ofa_transformer", thermal_detection = "thermal_detection/src/thermal_detection", spatial_captioning = "spatial_captioning/src/spatial_captioning" }
+packages = ["ort_common", "bert_qa", "seq2seq_translation", "ofa_transformer", "thermal_detection", "spatial_captioning"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src"]
+pythonpath = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src", "spatial_captioning/src"]
 
 [tool.ruff]
 line-length = 120
-src = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src", "tests"]
+src = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src", "spatial_captioning/src", "tests"]
 extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ort_common", "bert_qa", "seq2seq_translation", "ofa_transformer", "thermal_detection"]
+known-first-party = ["ort_common", "bert_qa", "seq2seq_translation", "ofa_transformer", "thermal_detection", "spatial_captioning"]
