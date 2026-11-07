@@ -91,6 +91,21 @@ The latency predictor is optional (`predictor.json`); without it only `max_param
 
 The search picks the maximum over thousands of noisy supernet accuracy estimates on one split, so the winner's
 reported accuracy is optimistically biased, and the supernet ranking need not match standalone training. Before
-reporting any result: re-evaluate winners on a different split, retrain them standalone, and use `rank_agreement`
-on a sample of archs (supernet vs standalone accuracy) to check how far the supernet can be trusted. Every
-generated `frontier.md` carries an explicit warning line to this effect.
+reporting any result: retrain winners standalone, and use `rank_agreement` on a sample of archs (supernet vs
+standalone accuracy) to check how far the supernet can be trusted. Every generated `frontier.md` carries an
+explicit warning line to this effect.
+
+**Never quote search_val accuracy as a result.** Final candidates must be retrained standalone and evaluated
+once through the test ledger.
+
+Reporting conventions:
+
+- Accuracies are labelled `search_val_accuracy` in `frontier.md` and `search_result.json`, next to a subject-level
+  LCB: mean minus one standard error across the per-subject accuracies (`std(ddof=1)/sqrt(n)`, n stated in the
+  cell). With fewer than 3 subjects the LCB is unavailable. The LCB does not correct the selection bias.
+- `split: val` is the split that selected the checkpoint; it is refused unless `allow_select_val: true` is set
+  (a loud warning is logged). Prefer `search_val`.
+- `search_result.json` has a `provenance` block: `split`, checkpoint file name/path/sha256 (best vs last is visible
+  from the file name) and the checkpoint's `data_identity`.
+- Config: `checkpoint` and `data_dir` are required; `predictor`, if set, must exist (else `FileNotFoundError`;
+  omit or null for none); `batch_size` defaults to 512.
