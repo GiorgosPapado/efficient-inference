@@ -1,7 +1,7 @@
 # efficient-inference
 
-Experiments in efficient transformer inference. The first two (ONNX Runtime) were merged from two earlier notebook
-repos (this repo was previously called `onnx-inference-optimization`); the third, `ofa_transformer/`, is new work:
+Experiments in efficient transformer inference. The first two (ONNX Runtime) consolidate two earlier sets of
+notebooks (this repo was previously called `onnx-inference-optimization`); the third, `ofa_transformer/`, is new work:
 
 - `bert_qa/` - extractive question answering with a BERT-large SQuAD v2 model: ONNX export, ONNX Runtime transformer
   optimisation, fp16 conversion (GPU) or dynamic int8 quantisation (CPU), latency benchmark and SQuAD v2 evaluation.
@@ -24,8 +24,8 @@ These are the saved outputs of **one un-seeded run per notebook in 2023**. They 
 benchmark, and do not support strong claims.
 
 **Traceability.** The notebooks committed here have their outputs stripped. Every number below comes from a cell of the
-original notebooks in the source repos: `Bert-Optimization-Methods` commit `4a17607` and
-`m2m_onnx_with_combined_sessions` commit `243fad8`. To make the numbers checkable inside this repo, the text outputs of
+original notebooks (`bert_optimization_benchmark.ipynb` and `onnx_optimization_methods.ipynb`, which this repo
+consolidates). To make the numbers checkable inside this repo, the text outputs of
 only the cited cells are copied to [results/cited_cells_outputs/](results/cited_cells_outputs/)
 (`bert_qa_cells.md`, `m2m100_cells.md`). Cell numbers are 0-based indices in the original notebooks. Longer tables:
 [bert_qa/results/notebook_saved_outputs.md](bert_qa/results/notebook_saved_outputs.md) and
@@ -108,8 +108,13 @@ doi:10.3390/s18041122; dataset DOI 10.24432/C5ZP5C (UCI Machine Learning Reposit
 
 Running on a GPU (RTX 3060, Windows): see [ofa_transformer/GPU_GUIDE.md](ofa_transformer/GPU_GUIDE.md).
 
+Default configs live in the package (`ofa_transformer/src/ofa_transformer/configs/*.yaml`, shipped as package data). The
+CLI defaults and any legacy `ofa_transformer/configs/<name>.yaml` path are resolved to these files from any working
+directory (`ofa_transformer.paths`); pass your own file with `--config` to use a copy.
+
 ```
-pip install -e ".[dev]"                       # phase 1 needs only numpy + pyyaml; ".[ofa]" adds torch/sklearn for later phases
+pip install -e ".[ofa,dev]"                   # ofa = torch, numpy, scikit-learn, scipy, pyyaml, onnx, onnxruntime (CPU)
+                                              # (".[dev]" alone is enough for prepare-data: numpy + pyyaml)
 ofa-transformer prepare-data                  # or: python -m ofa_transformer.cli prepare-data [--config ...] [--set key=value]
 # -> runs/ofa_data/windows_{train,val,test}.npz (+ .meta.json), data_manifest.json and data_report.{json,md}
 ```
@@ -117,7 +122,7 @@ ofa-transformer prepare-data                  # or: python -m ofa_transformer.cl
 `prepare-data` downloads the 16.9 MB zip once, outside the repo (`$EFFICIENT_INFERENCE_DATA`, else
 `%LOCALAPPDATA%/efficient-inference/data`, else `~/.cache/efficient-inference/data`), checks its size, records its
 sha256 in a json next to it and extracts it refusing unsafe zip paths. Data is never committed (`runs/` is ignored).
-Windows (default 200 ms, stride 100 ms; configurable in `ofa_transformer/configs/data.yaml`) never contain class 0
+Windows (default 200 ms, stride 100 ms; configurable in `data.yaml` in the package configs) never contain class 0
 ("unmarked") or more than one class (`windowing.purity`), never span a timestamp gap, and all windows of a subject go to
 one split (subject-wise, seeded). Per-channel mean/std are fitted on the train split only. Real-data findings are in
 the generated `data_report.md`. Sampling rate is measured from the Time column (about 964 Hz, not stated by the source).
@@ -126,9 +131,9 @@ Own data: any `X` (N, T, C) float32, `y` (N,) int, optional `subject` (N,) in an
 with `ofa_transformer.data.load_npz`; set `data.source_npz` to split and normalise it. The sibling project
 `vr-gesture-recognition` has `training/components/ml/src/export_npz.py` producing this format.
 
-### Search space and supernet (phase 2)
+### Search space and supernet
 
-Defined in `ofa_transformer/configs/search_space.yaml` (`elastic.SearchSpace`). Input (193, 8) goes through a strided
+Defined in the package config `search_space.yaml` (`elastic.SearchSpace`). Input (193, 8) goes through a strided
 Conv1d stem (kernel 8, stride 4, padding 2 -> 48 tokens), a learned positional embedding, pre-LN transformer blocks,
 mean pooling and a linear classifier. Maxima: 6 layers, d_model 128, 8 heads of head_dim 16, FFN 512 (1,205,126
 parameters). Choices: depth {2,4,6}, d_model {64,96,128}, heads {2,4,8} and FFN {128,256,512} **per layer**
@@ -144,7 +149,7 @@ parameters). Choices: depth {2,4,6}, d_model {64,96,128}, heads {2,4,8} and FFN 
   slicing logic) that `export.export_onnx` writes with opset 17 and a dynamic batch axis. Tests check sliced vs
   extracted output (<1e-5), gradients confined to the used slice, and ONNX Runtime CPU parity (<1e-4).
 
-### Training (phase 3, hardened)
+### Training
 
 ```bash
 ofa-transformer train-supernet  --config ofa_transformer/configs/train.yaml [--set run.id=main --set seed=1 ...]
@@ -154,7 +159,7 @@ ofa-transformer train-standalone --arch min|max|random:SEED|path/to/arch.json [-
 ofa-transformer evaluate --checkpoint runs/ofa_train/main/supernet_best.pt --arch min --arch max [--ledger PATH --max-archs 5 --force]
 ```
 
-Everything is configured in `ofa_transformer/configs/train.yaml` (`--set a.b=value`; lists such as `stages` are
+Everything is configured in the package config `train.yaml` (`--set a.b=value`; lists such as `stages` are
 replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
 
 - **Progressive shrinking** (`stages`): stage 0 trains the max net only; it is then (optionally reordered, see below)
@@ -190,7 +195,10 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
   for the selected checkpoint; with a handful of val subjects they are wide, treat differences inside them as noise.
   Macro-F1 follows scikit-learn (labels fixed to all classes; a class absent from both truth and prediction counts
   as 0); undefined recalls are `null` in JSON; per-class support per split is in `metrics.json` (`class_support`)
-  and in the test results.
+  and in the test results. `metrics.json` also has `final_epoch` (metrics of the last epoch, as opposed to the
+  selected best checkpoint) and `supernet_val_acc_at_archs` (select-val accuracy of the selected supernet checkpoint at the archs listed in
+  `train.supernet_eval_archs`, for comparison with standalone baselines of the same archs). Config `device_strict: true` makes `device: cuda` raise instead of
+  silently falling back to CPU when CUDA is unavailable (default false: warn and fall back).
 - **Optional second validation split**: `split.search_val_subjects: N` (data config, default 0 = off) carves N further
   subjects into `windows_search_val.npz`. `val` is then the **select_val** split (checkpoint selection only) and
   `search_val` is for the evolutionary search (`train.load_search_val`). **Do not report validation scores of search
@@ -200,10 +208,14 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
   `with_kd` (same KD loss from `--teacher`, which must have been trained on the same train split) and
   `compute_matched` (epochs = ceil(supernet forward/backward passes / steps per epoch); matched in passes, not FLOPs,
   because the supernet passes include smaller subnets; `--set standalone.match=flops` instead matches analytic
-  training MACs, 3x the forward MACs of the sandwich archs summed over all steps, teacher/reorder/eval excluded).
-  `ofa-transformer study --seeds 0 1 2 --split-seeds 0 1 2 --data-root DIR [--archs min max]` trains every
-  (split seed, seed) cell on `DIR/split<k>` (prepared with `prepare-data --set split.seed=k`) and writes one
-  `study_report.md` with mean, sample std and bootstrap CI of the mean. Reports state that `val` (select_val) picks
+  training MACs, 3x the forward MACs of the sandwich archs summed over all steps, teacher/reorder/eval excluded; the
+  epoch count is uncapped, and a warning plus a note in the report appear when a FLOP-matched arch would get more than
+  5x the supernet's epochs).
+  `ofa-transformer study --seeds 0 1 2 --split-seeds 0 1 2 --data-root DIR [--archs min max] [--variant ce_only|compute_matched]`
+  trains every (split seed, seed) cell on `DIR/split<k>` (prepared with `prepare-data --set split.seed=k`), writes each
+  cell to `cells/split<k>-seed<s>.json` as it finishes (so a crash keeps completed cells) and one `study.json` /
+  `study_report.md` with mean, sample std and a two-level (cluster) percentile bootstrap CI of the mean (split seeds,
+  then model seeds; the CI is only indicative with few split seeds, and splits drawn from ~36 subjects overlap). Reports state that `val` (select_val) picks
   checkpoints, `search_val` is search-only, and that numbers on a selection split are optimistic (winner's curse). Init is the matching slice of a fresh same-seed supernet
   (`standalone.init: supernet_slice`, or `default`); lr schedule family (warmup + cosine), augmentation and optimiser
   are the same. Val accuracy per epoch, teacher val accuracy and bootstrap CIs are logged.
@@ -225,7 +237,7 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
 - All checkpoints are loaded with `torch.load(weights_only=True)` (`ofa_transformer.checkpoint.load_checkpoint`) and
   their `kind` is validated.
 
-### Latency (phase 4)
+### Latency
 
 ```bash
 ofa-transformer build-latency-table    --config ofa_transformer/configs/latency.yaml [--checkpoint runs/ofa_train/main/supernet_best.pt] [--set n_archs=100 --set measure.rounds=7]
@@ -253,14 +265,16 @@ ofa-transformer fit-latency-predictor  --config ofa_transformer/configs/latency.
 - **Caveat**: these are ONNX Runtime CPU latencies on the machine that ran the benchmark, a proxy for Unity/WebXR
   and not a measurement of it. On a shared laptop per-arch noise is large (see `noise_rel`); the predictor averages over it.
 
-### Evolutionary search (phase 5)
+### Evolutionary search
 
 ```
 ofa-transformer search --config ofa_transformer/configs/search.yaml [--set search.generations=5 ...]
 ```
 
 Runs one evolutionary search per latency / size budget on the supernet, using its accuracy on the `search_val` split
-as the oracle (`ofa_transformer.search_adapter.build_accuracy_fn`). It refuses a checkpoint whose data hashes,
+as the oracle (`ofa_transformer.search_adapter.build_accuracy_fn`). The select `val` split is refused unless
+`allow_select_val: true` is set. Result tables label the accuracy `search_val_accuracy` and add a subject-level LCB
+(mean minus one standard error over subjects) and a winner's-curse warning. It refuses a checkpoint whose data hashes,
 subjects or normaliser do not match the prepared data, and never reads the test split. Requires `prepare-data` with
 `split.search_val_subjects > 0` before training. Output: `runs/ofa_search/{search_result.json,frontier.md,history.csv}`.
 Search winners are optimistically biased (winner's curse): retrain them standalone and compare ranks before
@@ -311,10 +325,13 @@ and their results are not reportable. Latencies from `evaluate` (per example, in
 the notebooks did not record their library versions (only torch and, via `config.json`, transformers 4.35.2 are
 visible). Freeze an environment after a successful run if you need reproducibility.
 
-Extras: `ml` (CPU), `gpu` (needs a matching CUDA/cuDNN setup) and `dev` (pytest, ruff). **`ml` and `gpu` are mutually
+Extras (see `pyproject.toml`): `ml` (CPU), `gpu` (needs a matching CUDA/cuDNN setup), `ofa` (supernet; includes onnx,
+onnxruntime and scipy for the latency table), `ofa-cuda-latency` (like `ofa` but with `onnxruntime-gpu`, for the separate
+CUDA-latency environment in GPU_GUIDE.md), `thermal`, `spatial` and `dev` (pytest, ruff). **`ml` and `gpu` are mutually
 exclusive** because they pull different onnxruntime wheels (`onnxruntime` vs `onnxruntime-gpu`); installing both gives
-a broken environment. The same applies to `thermal` and `spatial` (CPU `onnxruntime`) versus
-`gpu` or `ofa-cuda-latency` (`onnxruntime-gpu`) in one environment. For a CPU-only machine, install the small CPU torch wheel first:
+a broken environment. The same applies to `ofa`, `thermal` and `spatial` (CPU `onnxruntime`) versus
+`gpu` or `ofa-cuda-latency` (`onnxruntime-gpu`) in one environment: `ofa-cuda-latency` is mutually exclusive with
+`ofa`, `spatial` and `thermal`. For a CPU-only machine, install the small CPU torch wheel first:
 `pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `pip install ".[ml,dev]"`; GPU users pick
 the CUDA wheel index matching their driver (`https://download.pytorch.org/whl/cuXXX`).
 
@@ -331,6 +348,15 @@ the CUDA wheel index matching their driver (`https://download.pytorch.org/whl/cu
   not been run against real models. The combined-session loop is greedy and cache-free, unlike the beam-search
   pipelines in the notebook.
 - The two M2M100 timings are single un-warmed calls with unknown provider and ambiguous provenance (anecdotal).
+
+## CI
+
+`.github/workflows/ci.yml`: the `dev` job runs `ruff check .` and `pytest -q -rs` on Ubuntu and Windows with Python
+3.10, 3.11 and 3.12 (no ML stack, so optional-dependency tests skip); `packaging` installs non-editably and runs
+`--help` of all five console scripts (`bert-qa`, `seq2seq-translation`, `ofa-transformer`, `thermal-detection`,
+`spatial-captioning`) from outside the repo; `optional` installs CPU torch plus `.[ml,thermal,spatial,dev]` and sets
+`FAIL_ON_SKIP=1` (a `tests/conftest.py` hook turns skipped thermal / spatial tests into failures); `ofa` installs
+`.[ofa,dev]` and runs `tests/test_ofa_*.py`.
 
 ## Models and licences
 
