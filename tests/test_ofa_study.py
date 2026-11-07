@@ -78,7 +78,7 @@ def test_study_driver_and_report(env, capsys):
     on_disk = json.loads((tmp / "runs" / "r1-study" / "study.json").read_text())
     assert on_disk["n_cells"] == 4
     md = (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
-    for needle in ("only 4 cells", "Winner's curse", "search_val", "NOT test results", "val_acc_max"):
+    for needle in ("only 2 split seed(s) (4 cells", "Winner's curse", "search_val", "NOT test results", "val_acc_max"):
         assert needle in md
     # cells differ across split seeds (different data), so the driver really used per-split data
     assert len({json.dumps(c["supernet"]) for c in res["cells"]}) > 1
@@ -88,6 +88,67 @@ def test_study_driver_and_report(env, capsys):
     assert cli.main(argv) == 0 and "2 cells" in capsys.readouterr().out
     with pytest.raises(ValueError):
         study.run_study(cfg, [], dirs)
+
+
+def test_cluster_summarise_and_incremental_cells(env):
+    g = {"0": [0.5, 0.6], "1": [0.8, 0.9], "2": [0.7]}
+    a = study.cluster_summarise(g, n_boot=300, seed=1)
+    assert a["n"] == 5 and a["n_splits"] == 3 and a["ci"][0] <= a["mean"] <= a["ci"][1]
+    assert a == study.cluster_summarise(g, n_boot=300, seed=1)
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])], "standalone": {"epochs": 1}}
+    res = study.run_study(cfg, [1, 2], {0: str(_split_dir(tmp, 0)), 1: str(_split_dir(tmp, 1))}, ["min"],
+                          variant="ce_only", n_boot=50)
+    assert res["n_splits"] == 2 and any("split seed" in w for w in res["warnings"])
+    on_disk = json.loads((tmp / "runs" / "r1-study" / "study.json").read_text())
+    assert on_disk["warnings"] == res["warnings"]
+    assert len(list((tmp / "runs" / "r1-study" / "cells").glob("*.json"))) == 4
+    e = res["cells"][0]["standalone"]["min"]
+    assert e["epoch_ratio"] == e["epochs"] / e["supernet_epochs"]
+    # no supernet_val_acc_at_archs in the metrics -> delta unavailable, not invented
+    assert res["summary"]["delta_vs_supernet"]["min"]["available"] is False and e["delta_val_acc"] is None
+    assert "unavailable" in (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
+
+
+def test_paired_delta_and_epoch_ratio_warning(env, monkeypatch):
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])]}
+    orig_sup, orig_sa = train.train_supernet, train.train_standalone
+
+    def sup(c):
+        m = orig_sup(c)
+        m["supernet_val_acc_at_archs"] = {"min": 0.25}
+        return m
+
+    def sa(c, spec, variant=None):
+        m = orig_sa(c, spec, variant)
+        m["epochs"] = 50
+        return m
+    monkeypatch.setattr(train, "train_supernet", sup)
+    monkeypatch.setattr(train, "train_standalone", sa)
+    res = study.run_study(cfg, [1, 2], {0: str(_split_dir(tmp, 0))}, ["min"], n_boot=50)
+    d = res["summary"]["delta_vs_supernet"]["min"]
+    c0 = res["cells"][0]["standalone"]["min"]
+    assert d["n"] == 2 and c0["delta_val_acc"] == pytest.approx(c0["val_acc"] - 0.25)
+    assert any("x the supernet epochs" in w for w in res["warnings"])
+    assert "paired delta min" in (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
+
+
+def test_with_kd_rejected_before_training(env, monkeypatch):
+    cfg, tmp = env
+    monkeypatch.setattr(train, "train_supernet", lambda *a, **k: pytest.fail("training started"))
+    with pytest.raises(ValueError, match="ce_only"):
+        study.run_study(cfg, [1], {0: str(tmp)}, ["min"], variant="with_kd")
+
+
+def test_compute_matched_ignores_standalone_epochs(env):
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])], "standalone": {"epochs": 5}}
+    res = study.run_study(cfg, [1], {0: str(_split_dir(tmp, 0))}, ["min"], n_boot=0)
+    sa = res["cells"][0]["standalone"]["min"]
+    assert sa["epochs"] != 5 and sa["match"] == "passes"
+    md = (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
+    assert "match passes" in md and f"epochs per cell [{sa['epochs']}]" in md
 
 
 def test_reports_state_split_usage_and_caveat(env):
