@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, fields
-from pathlib import Path
 
 import yaml
+
+from ofa_transformer.paths import resolve_config
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ class SearchSpace:
 
     @classmethod
     def from_yaml(cls, path) -> SearchSpace:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(resolve_config(path).read_text(encoding="utf-8")) or {}
         unknown = set(raw) - {f.name for f in fields(cls)}
         if unknown:
             raise ValueError(f"unknown search-space keys: {sorted(unknown)}")

@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.12"]
+        python: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,3 +53,21 @@ jobs:
           pip install -e ".[ml,dev]"
       - name: Pytest (optional tests must not skip)
         run: pytest -q -rs
+  ofa:
+    name: ofa tests (${{ matrix.os }}, CPU torch)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU torch, then the ofa + dev extras
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[ofa,dev]"
+      - name: Pytest (ofa tests must not skip)
+        run: pytest -q -rs tests/test_ofa_*.py
