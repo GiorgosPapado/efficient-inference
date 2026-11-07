@@ -1,0 +1,22 @@
+# build-latency-table / fit-latency-predictor config. Override with --set key.sub=value (repeatable).
+seed: 0
+search_space: ofa_transformer/configs/search_space.yaml   # path, or an inline mapping of SearchSpace fields
+checkpoint: null                # optional supernet_best.pt; null -> random-init supernet (latency ignores weights)
+n_archs: 150                    # stratified, seeded, de-duplicated (min and max arch always included)
+out_dir: runs/ofa_latency       # latency_table.{json,csv}, predictor.json, latency_predictor_report.md
+cache_dir: runs/ofa_latency/onnx   # exported ONNX files; keep OUTSIDE git (runs/ is gitignored)
+keep_onnx: true
+
+measure:
+  opset: 17
+  warmup: 10
+  repeats: 30                   # timed calls per arch per round
+  rounds: 5                     # arch order is reshuffled every round (reduces drift on a shared machine)
+  intra_op_threads: 4
+  inter_op_threads: 1
+  cuda: true                    # secondary column; skipped gracefully when CUDAExecutionProvider is absent
+
+predictor:
+  kfold: 5
+  alphas: [0.001, 0.01, 0.1, 1.0, 10.0]
+  gradient_boosting: true       # compared in the report only; the saved predictor is the ridge model (JSON)

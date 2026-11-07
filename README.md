@@ -168,6 +168,34 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
   next to the checkpoint unless `--force` (guard against peeking). Writes `test_results.{json,md}` (accuracy, macro-F1,
   per-class recall, params).
 
+### Latency (phase 4)
+
+```bash
+ofa-transformer build-latency-table    --config ofa_transformer/configs/latency.yaml [--checkpoint runs/ofa_train/main/supernet_best.pt] [--set n_archs=100 --set measure.rounds=7]
+ofa-transformer fit-latency-predictor  --config ofa_transformer/configs/latency.yaml
+```
+
+- **Table**: `n_archs` (default 150) architectures are sampled from the search space (seeded, de-duplicated,
+  stratified over every depth x d_model cell with min and max always included), extracted with `extract_subnet`
+  (random-init supernet with a fixed seed unless `--checkpoint`: latency does not depend on trained weights), exported
+  to ONNX (opset 17, length 193, batch 1) into `cache_dir` (under `runs/`, gitignored) and timed with ONNX Runtime
+  (`ort_common.stats.time_callable`). Each model is timed in `rounds` rounds of `repeats` calls after `warmup`; the model
+  order is reshuffled every round to spread drift on a shared machine. Reported: median of the round medians
+  (`latency_ms`), pooled p95, and `noise_rel` = (max - min of round medians) / median. Intra-op threads default 4,
+  inter-op 1; the table records the CPU model, thread count, onnxruntime version and session providers. A CUDA column
+  is added only if `CUDAExecutionProvider` exists (skipped with a note otherwise). Also stored per arch: exact
+  parameter count, ONNX bytes and analytic MACs/FLOPs (`latency.count_macs`: conv stem, q/k/v/out, QK^T and AV, FFN,
+  classifier; norms/softmax/GELU not counted). Outputs: `runs/ofa_latency/latency_table.{json,csv}`.
+- **Predictor**: ridge on engineered features (depth, d_model, mean heads/ffn from `SearchSpace.encode`, log params,
+  log MACs, products) predicting log-latency; K-fold cross-validated against params-only and MACs-only linear fits
+  (and gradient boosting for comparison). Reports MAE, MAPE, Spearman and within-10%
+  in `latency_predictor_report.md`. `predictor.json` is pure numpy at inference:
+  `LatencyPredictor.load(path).predict(arch)` returns milliseconds.
+- **Size budget**: `latency.size_of(space, arch, "params" | "onnx_bytes")` and `within_size_budget` (needs no
+  measurements; ONNX bytes use the linear fit stored in `predictor.json`, default 4 bytes/param).
+- **Caveat**: these are ONNX Runtime CPU latencies on the machine that ran the benchmark, a proxy for Unity/WebXR
+  and not a measurement of it. On a shared laptop per-arch noise is large (see `noise_rel`); the predictor averages over it.
+
 ## Reproduce
 
 Python 3.10+. From the repo root:

@@ -1,4 +1,5 @@
-"""Command line: ``ofa-transformer prepare-data | train-supernet | train-standalone | evaluate``."""
+"""Command line: ``ofa-transformer prepare-data | train-supernet | train-standalone | evaluate | build-latency-table
+| fit-latency-predictor``."""
 from __future__ import annotations
 
 import argparse
@@ -27,6 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--arch", action="append", default=[], dest="archs",
                     help="arch spec (repeatable; default: min and max); supernet checkpoints only")
     ev.add_argument("--force", action="store_true", help="overwrite an existing test_results.json")
+    bl = sub.add_parser("build-latency-table", help="export sampled subnets to ONNX and measure CPU latency")
+    fl = sub.add_parser("fit-latency-predictor", help="fit + cross-validate the latency predictor on the table")
+    for q in (bl, fl):
+        q.add_argument("--config", default="ofa_transformer/configs/latency.yaml")
+        q.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                       help="override a config value, e.g. n_archs=50 or measure.rounds=3 (repeatable)")
+    bl.add_argument("--checkpoint", default=None, help="optional supernet_best.pt (default: random-init supernet)")
     return p
 
 
@@ -67,9 +75,36 @@ def _run_train_command(args, cfg: dict) -> int:
     return 0
 
 
+def _run_latency_command(args, cfg: dict) -> int:
+    from ofa_transformer import latency
+    from ofa_transformer.elastic import SearchSpace
+
+    ss = cfg["search_space"]
+    space = SearchSpace(**ss) if isinstance(ss, dict) else SearchSpace.from_yaml(ss)
+    out = cfg.get("out_dir", "runs/ofa_latency")
+    if args.command == "build-latency-table":
+        if args.checkpoint:
+            cfg["checkpoint"] = args.checkpoint
+        t = latency.build_table(cfg, space)
+        lat = [r["latency_ms"] for r in t["rows"]]
+        print(f"wrote {out}/latency_table.{{json,csv}}: {len(lat)} archs, latency {min(lat):.3f}-{max(lat):.3f} ms")
+        print("  " + t["meta"]["hardware"]["hardware"])
+        if t["meta"]["cuda"].get("note"):
+            print("  note:", t["meta"]["cuda"]["note"])
+    else:
+        rep = latency.run_fit(cfg, space)
+        print(f"wrote {out}/predictor.json and latency_predictor_report.md")
+        for name, m in rep["metrics"].items():
+            print(f"  {name}: MAE {m['mae_ms']:.4f} ms MAPE {m['mape']:.1%} Spearman {m['spearman']:.3f} "
+                  f"within10 {m['within_10pct']:.1%}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = apply_overrides(load_yaml(args.config), args.overrides)
+    if args.command in ("build-latency-table", "fit-latency-predictor"):
+        return _run_latency_command(args, cfg)
     if args.command != "prepare-data":
         return _run_train_command(args, cfg)
     report = prepare_data(cfg)
