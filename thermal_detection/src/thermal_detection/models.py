@@ -62,7 +62,7 @@ def build_detector(cfg: dict[str, Any], pretrained: bool = True):
     ckpt = m.get("checkpoint")
     if ckpt:
         model = build_ssdlite(m["num_classes"], pretrained=False)
-        state = torch.load(Path(ckpt), map_location="cpu")
+        state = torch.load(Path(ckpt), map_location="cpu", weights_only=True)
         model.load_state_dict(state["model"] if "model" in state else state)
         return model
     return build_ssdlite(m["num_classes"], pretrained=pretrained)
