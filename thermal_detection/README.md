@@ -33,7 +33,7 @@ benchmark: batch 1, warmup, median / p95 per execution provider, actual session 
 * `data.py`: YOLO-format loader and validator, split report, expected image-count checks.
 * `models.py`: SSDLite wrapped so that every runtime returns decoded pre-NMS `boxes (1,A,4)` (xyxy, normalised) and
   `scores (1,A)` (person probability). The COCO head is **sliced to background + person**, so fine-tuning starts from
-  the COCO person detector rather than a random head.
+  the COCO person detector rather than a random head. Checkpoints are loaded with `torch.load(..., weights_only=True)`.
 * `postprocess.py`: confidence filter + NMS in numpy, shared by all variants (so INT8 and fp32 are decoded identically).
 * `metrics.py`: own COCO-style AP (101-point interpolation, greedy score-ordered matching), AP@0.5, AP@0.75 and
   AP@[.5:.95]. Unit tested against hand-computed cases. It has no crowd or area-range handling, so it will differ

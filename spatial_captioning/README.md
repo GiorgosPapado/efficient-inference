@@ -44,9 +44,11 @@ bundled).
 
 * The Hub file layout and variant file names (config expects one directory per variant with `encoder_model.onnx` or
   `encoder.onnx`, etc., Optimum-style `past_key_values.*` inputs and matching `present.*` decoder outputs).
-* `decoder_start_token_id` / `eos_token_id` (read from `config.json` or set in the config).
+* `decoder_start_token_id` / `eos_token_id`: each is taken from the config (`caption.*`) if set, otherwise from the
+  variant directory's `config.json`; if only one of the two is set in the config, the other is still read from
+  `config.json`. A missing EOS id means no early stop; a missing start id raises.
 * No latency numbers are recorded in this repo; run the commands on your hardware.
-* The code was tested only on tiny synthetic ONNX graphs built inside the tests; it has not been run on the real models.
+* The code was tested only on tiny synthetic ONNX graphs built inside the tests (still the case); it has not been run on the real models.
 
 The decoding loops reuse `checked_inputs` from `seq2seq_translation.inference`, so both modules must be installed.
 
