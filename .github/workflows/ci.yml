@@ -38,6 +38,7 @@ jobs:
           bert-qa --help
           seq2seq-translation --help
           ofa-transformer --help
+          thermal-detection --help
   optional:
     name: optional tests (CPU ML stack)
     runs-on: ubuntu-latest

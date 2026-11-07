@@ -243,6 +243,13 @@ the CUDA wheel index matching their driver (`https://download.pytorch.org/whl/cu
 TODO(author): confirm the licences and required attribution of these models and the dataset on their Hub pages
 before redistributing any derived weights or ONNX files. This repo contains no model weights.
 
+## thermal_detection: thermal person detection, ONNX and INT8
+
+Fine-tune a small detector (torchvision SSDLite, a reproduction of 2023 YOLO-NAS coursework), export to ONNX, quantise
+(static INT8, fp16), benchmark latency and compare AP across variants. Dataset is not stored here (Roboflow Universe,
+CC BY 4.0; set `THERMAL_DATA_DIR`). Sanity numbers use the COCO-pretrained, not fine-tuned model. See
+[thermal_detection/README.md](thermal_detection/README.md). Install with `pip install -e ".[thermal,dev]"`, run `thermal-detection --help`.
+
 ## License
 
 Code: MIT, see [LICENSE](LICENSE) (copyright line has a TODO to confirm the full name).
