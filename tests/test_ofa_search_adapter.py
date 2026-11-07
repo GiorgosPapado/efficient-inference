@@ -80,3 +80,44 @@ def test_search_cli_writes_results(prepared):
     res = json.loads((out / "search_result.json").read_text())
     assert res["evolution"][0]["top_k"] and "WARNING" in res["warning"]
     assert (out / "frontier.md").is_file()
+
+
+def test_val_split_needs_explicit_flag(prepared, caplog):
+    d, ck, _ = prepared
+    with pytest.raises(ValueError, match="allow_select_val"):
+        search_adapter.build_accuracy_fn(ck, d, "val")
+    with caplog.at_level("WARNING"):
+        search_adapter.build_accuracy_fn(ck, d, "val", allow_select_val=True)
+    assert "SELECT 'val'" in caplog.text
+
+
+def test_subject_lcb():
+    from ofa_transformer.search import subject_lcb
+    assert subject_lcb([0.5, 0.6]) is None and subject_lcb(None) is None
+    assert subject_lcb([0.4, 0.5, 0.6]) == pytest.approx(0.5 - 0.1 / 3 ** 0.5)
+
+
+def test_run_search_provenance_and_labels(prepared):
+    d, ck, tmp = prepared
+    out = tmp / "so"
+    cfg = {"seed": 0, "checkpoint": str(ck), "data_dir": str(d), "out_dir": str(out), "batch_size": 16,
+           "search": {"population_size": 4, "generations": 1, "top_k": 1}, "budgets": [{"max_params": 5000}]}
+    search_adapter.run_search(cfg)
+    res = json.loads((out / "search_result.json").read_text())
+    pv = res["provenance"]
+    assert pv["split"] == "search_val" and pv["checkpoint"]["file"] == "supernet_best.pt"
+    assert len(pv["checkpoint"]["sha256"]) == 64 and pv["checkpoint"]["data_identity"]["npz_sha256"]
+    top = res["evolution"][0]["top_k"][0]
+    assert "search_val_accuracy" in top and "accuracy" not in top and "search_val_lcb" in top
+    md = (out / "frontier.md").read_text()
+    assert "search_val_accuracy" in md and "LCB" in md
+
+
+def test_run_search_config_errors(prepared):
+    d, ck, tmp = prepared
+    with pytest.raises(ValueError, match="'checkpoint'"):
+        search_adapter.run_search({"data_dir": str(d)})
+    with pytest.raises(ValueError, match="'data_dir'"):
+        search_adapter.run_search({"checkpoint": str(ck)})
+    with pytest.raises(FileNotFoundError):
+        search_adapter.run_search({"checkpoint": str(ck), "data_dir": str(d), "predictor": str(tmp / "nope.json")})

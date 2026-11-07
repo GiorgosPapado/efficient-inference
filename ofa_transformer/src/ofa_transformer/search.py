@@ -406,10 +406,45 @@ def _fmt(v, spec="{:.3f}") -> str:
     return "-" if v is None else spec.format(v)
 
 
+def subject_lcb(per_subject) -> float | None:
+    """Subject-level lower confidence bound: mean - one standard error across subjects.
+
+    With n subjects, LCB = mean(acc_i) - std(acc_i, ddof=1) / sqrt(n). Needs n >= 3; with fewer (or no
+    ``per_subject``) the LCB is unavailable and ``None`` is returned. It ignores selection bias, so it does not
+    remove the winner's curse.
+    """
+    if not per_subject or len(per_subject) < 3:
+        return None
+    n = len(per_subject)
+    m = sum(per_subject) / n
+    var = sum((v - m) ** 2 for v in per_subject) / (n - 1)
+    return m - (var / n) ** 0.5
+
+
+def _lcb_cell(rec: dict) -> str:
+    per = rec.get("per_subject")
+    v = subject_lcb(per)
+    return f"n/a (n={len(per) if per else 0})" if v is None else f"{v:.4f} (n={len(per)})"
+
+
+def _relabel(obj):
+    """Copy of a result tree with record key 'accuracy' renamed 'search_val_accuracy' and an LCB field added."""
+    if isinstance(obj, dict):
+        out = {("search_val_accuracy" if k == "accuracy" else k): _relabel(v) for k, v in obj.items()}
+        if "accuracy" in obj and "arch" in obj:
+            out["search_val_lcb"] = subject_lcb(obj.get("per_subject"))
+            out["n_subjects"] = len(obj["per_subject"]) if obj.get("per_subject") else 0
+        return out
+    if isinstance(obj, list):
+        return [_relabel(v) for v in obj]
+    return obj
+
+
 def frontier_markdown(fr: FrontierResult) -> str:
     lines = ["# Search frontier", "", WARNING_LINE, "",
-             "| budget | method | arch | pred. latency (ms) | params | MACs | accuracy | evals |",
-             "|---|---|---|---|---|---|---|---|"]
+             "| budget | method | arch | pred. latency (ms) | params | MACs | "
+             "search_val_accuracy | LCB (mean-1SE) | evals |",
+             "|---|---|---|---|---|---|---|---|---|"]
     groups = [("evolution", fr.evolution), ("random", fr.random), ("largest_feasible", fr.largest)]
     for i, b in enumerate(fr.budgets):
         label = ", ".join(f"{k}={v:g}" for k, v in b.to_dict().items() if v is not None) or "unconstrained"
@@ -417,18 +452,21 @@ def frontier_markdown(fr: FrontierResult) -> str:
             if i < len(res) and res[i].top_k:
                 t = res[i].top_k[0]
                 lines.append(f"| {label} | {name} | {_arch_summary(t['arch'])} | {_fmt(t['latency_ms'])} | "
-                             f"{t['params']:,} | {t['macs']:,} | {t['accuracy']:.4f} | {res[i].evaluations} |")
-    lines += ["", "## Pareto front (accuracy vs predicted latency)", "", "| arch | latency (ms) | accuracy |",
-              "|---|---|---|"]
-    lines += [f"| {_arch_summary(r['arch'])} | {_fmt(r['latency_ms'])} | {r['accuracy']:.4f} |"
+                             f"{t['params']:,} | {t['macs']:,} | {t['accuracy']:.4f} | {_lcb_cell(t)} | "
+                             f"{res[i].evaluations} |")
+    lines += ["", "## Pareto front (search_val_accuracy vs predicted latency)", "",
+              "| arch | latency (ms) | search_val_accuracy | LCB |", "|---|---|---|---|"]
+    lines += [f"| {_arch_summary(r['arch'])} | {_fmt(r['latency_ms'])} | {r['accuracy']:.4f} | {_lcb_cell(r)} |"
               for r in fr.pareto_latency]
-    lines += ["", "## Pareto front (accuracy vs params)", "", "| arch | params | accuracy |", "|---|---|---|"]
-    lines += [f"| {_arch_summary(r['arch'])} | {r['params']:,} | {r['accuracy']:.4f} |" for r in fr.pareto_params]
+    lines += ["", "## Pareto front (search_val_accuracy vs params)", "",
+              "| arch | params | search_val_accuracy | LCB |", "|---|---|---|---|"]
+    lines += [f"| {_arch_summary(r['arch'])} | {r['params']:,} | {r['accuracy']:.4f} | {_lcb_cell(r)} |"
+              for r in fr.pareto_params]
     lines += ["", WARNING_LINE, ""]
     return "\n".join(lines)
 
 
-def save_results(fr: FrontierResult, out_dir) -> dict[str, Path]:
+def save_results(fr: FrontierResult, out_dir, extra: dict | None = None) -> dict[str, Path]:
     """Write search_result.json, frontier.md, history.csv (and frontier.png if matplotlib is available)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -440,6 +478,8 @@ def save_results(fr: FrontierResult, out_dir) -> dict[str, Path]:
                            "random": [r.evaluations for r in fr.random],
                            "unique_archs_evaluated": len(fr.evaluated)},
            "pareto_latency": fr.pareto_latency, "pareto_params": fr.pareto_params}
+    doc = _relabel(doc)
+    doc.update(extra or {})
     paths = {"json": out / "search_result.json", "markdown": out / "frontier.md", "csv": out / "history.csv"}
     paths["json"].write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     paths["markdown"].write_text(frontier_markdown(fr), encoding="utf-8")

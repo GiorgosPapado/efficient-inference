@@ -9,6 +9,7 @@ The supernet has no batch norm (pre-LN blocks), so no normalisation re-calibrati
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -20,18 +21,27 @@ from .search import AccuracyFn, Budget, FrontierResult, save_results, search_fro
 from .supernet import ElasticSupernet
 
 ALLOWED_SPLITS = ("search_val", "val")
+log = logging.getLogger(__name__)
 
 
 def build_accuracy_fn(checkpoint: str | Path, data_dir: str | Path, split: str = "search_val", *,
-                      device: str = "cpu", batch_size: int = 512) -> AccuracyFn:
+                      device: str = "cpu", batch_size: int = 512,
+                      allow_select_val: bool = False) -> AccuracyFn:
     """Return ``arch -> {'accuracy', 'per_subject'}`` for a supernet checkpoint on ``split``.
 
     Raises :class:`provenance.DataMismatchError` when the data on disk is not the data the checkpoint was trained on
     (npz hashes, subject lists, normaliser statistics) and ``ValueError`` for any split other than
-    ``search_val`` / ``val``. ``per_subject`` is a list ordered by subject id.
+    ``search_val`` / ``val`` (``val`` also needs ``allow_select_val=True``).
+    ``per_subject`` is a list ordered by subject id.
     """
     if split not in ALLOWED_SPLITS:
         raise ValueError(f"split must be one of {ALLOWED_SPLITS} (never train or test), got {split!r}")
+    if split == "val":
+        if not allow_select_val:
+            raise ValueError("split 'val' selected this checkpoint/epoch; searching on it is a double dip. "
+                             "Use 'search_val', or set allow_select_val: true to override explicitly.")
+        log.warning("SEARCHING ON THE SELECT 'val' SPLIT (allow_select_val=true): it already chose this "
+                    "checkpoint, so the resulting accuracies are doubly optimistic. Never report them.")
     ck = load_checkpoint(checkpoint, kinds=("supernet",))
     d = Path(data_dir)
     # hashes of train/val/split are recomputed from disk; other splits (test) come from the manifest, unopened
@@ -54,18 +64,31 @@ def build_accuracy_fn(checkpoint: str | Path, data_dir: str | Path, split: str =
 
     accuracy_fn.space = space  # type: ignore[attr-defined]
     accuracy_fn.n_windows = len(ds)  # type: ignore[attr-defined]
+    accuracy_fn.data_identity = ck["data_identity"]  # type: ignore[attr-defined]
     return accuracy_fn
+
+
+def _require(cfg: dict[str, Any], key: str) -> Any:
+    if cfg.get(key) in (None, ""):
+        raise ValueError(f"search config is missing required key '{key}'")
+    return cfg[key]
 
 
 def run_search(cfg: dict[str, Any]) -> FrontierResult:
     """Config-driven frontier search (``configs/search.yaml``); writes the results to ``out_dir``."""
+    from .data import sha256_file
     from .latency import LatencyPredictor
 
-    accuracy_fn = build_accuracy_fn(cfg["checkpoint"], cfg["data_dir"], cfg.get("split", "search_val"),
-                                    device=cfg.get("device", "cpu"))
-    space = accuracy_fn.space  # type: ignore[attr-defined]
+    ckpt, data_dir = _require(cfg, "checkpoint"), _require(cfg, "data_dir")
+    split = cfg.get("split", "search_val")
     pp = cfg.get("predictor")
-    predictor = LatencyPredictor.load(pp) if pp and Path(pp).is_file() else None
+    if pp is not None and not Path(pp).is_file():
+        raise FileNotFoundError(f"latency predictor not found: {pp} (set predictor: null to run without one)")
+    accuracy_fn = build_accuracy_fn(ckpt, data_dir, split, device=cfg.get("device", "cpu"),
+                                    batch_size=int(cfg.get("batch_size", 512)),
+                                    allow_select_val=bool(cfg.get("allow_select_val", False)))
+    space = accuracy_fn.space  # type: ignore[attr-defined]
+    predictor = LatencyPredictor.load(pp) if pp is not None else None
     s = cfg.get("search", {})
     budgets = [Budget(**b) for b in cfg.get("budgets") or []] or None
     fr = search_frontier(
@@ -73,5 +96,8 @@ def run_search(cfg: dict[str, Any]) -> FrontierResult:
         population_size=int(s.get("population_size", 100)), generations=int(s.get("generations", 30)),
         parent_ratio=float(s.get("parent_ratio", 0.25)), mutation_prob=float(s.get("mutation_prob", 0.1)),
         top_k=int(s.get("top_k", 5)), baselines=bool(s.get("baselines", True)))
-    save_results(fr, cfg.get("out_dir", "runs/ofa_search"))
+    prov = {"split": split, "accuracy_key": "search_val_accuracy",
+            "checkpoint": {"file": Path(ckpt).name, "path": str(ckpt), "sha256": sha256_file(ckpt),
+                           "data_identity": accuracy_fn.data_identity}}  # type: ignore[attr-defined]
+    save_results(fr, cfg.get("out_dir", "runs/ofa_search"), extra={"provenance": prov})
     return fr
