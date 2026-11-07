@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ofa_transformer import data, study
+from ofa_transformer.paths import resolve_config
 from ort_common.config import apply_overrides, load_yaml
 
 
@@ -134,7 +135,7 @@ def _run_latency_command(args, cfg: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    cfg = apply_overrides(load_yaml(args.config), args.overrides)
+    cfg = apply_overrides(load_yaml(resolve_config(args.config)), args.overrides)
     if args.command == "search":
         from ofa_transformer import search_adapter
 

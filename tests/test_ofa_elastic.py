@@ -6,7 +6,7 @@ import pytest
 
 from ofa_transformer.elastic import ArchConfig, SearchSpace
 
-YAML = Path(__file__).resolve().parents[1] / "ofa_transformer" / "configs" / "search_space.yaml"
+YAML = Path(__file__).resolve().parents[1] / "ofa_transformer" / "src" / "ofa_transformer" / "configs" / "search_space.yaml"
 
 
 def test_yaml_matches_defaults():
