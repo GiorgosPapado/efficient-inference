@@ -35,7 +35,7 @@ class StaticSubnet(nn.Module):
         d = arch.d_model
         self.stem = nn.Conv1d(space.in_channels, d, space.stem_kernel, stride=space.stem_stride,
                               padding=space.stem_padding)
-        self.pos = nn.Parameter(torch.zeros(space.n_tokens, d))
+        self.pos = nn.Parameter(torch.randn(space.n_tokens, d) * 0.02)  # same init as the supernet
         self.blocks = nn.Sequential(*(StaticBlock(d, h, space.head_dim, f, space.dropout)
                                       for h, f in zip(arch.heads, arch.ffn)))
         self.norm = nn.LayerNorm(d)

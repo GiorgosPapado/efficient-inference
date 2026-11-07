@@ -26,6 +26,11 @@ N_CHANNELS = 8
 CLASS_NAMES = {0: "unmarked", 1: "rest", 2: "fist", 3: "wrist_flexion", 4: "wrist_extension",
                5: "radial_deviation", 6: "ulnar_deviation", 7: "extended_palm"}
 SPLITS = ("train", "val", "test")
+# Optional 4th split (config split.search_val_subjects > 0): "val" is the SELECT validation split used for checkpoint
+# selection; "search_val" is a separate subject-disjoint split meant for the architecture search, so that the numbers
+# of search winners are not selected and reported on the same subjects.
+ALL_SPLITS = ("train", "val", "test", "search_val")
+MANIFEST_NAME = "data_manifest.json"
 
 
 # ----------------------------------------------------------------------------------------------- download / cache
@@ -340,8 +345,14 @@ def _split_counts(n: int, spec: dict[str, Any]) -> dict[str, int]:
             counts[name] = v
         else:
             counts[name] = max(1, int(np.floor(v * n + 1e-9))) if v > 0 else 0
+    sv = spec.get("search_val", 0)
+    if isinstance(sv, bool) or not isinstance(sv, int) or sv < 0:
+        raise ValueError(f"split.search_val_subjects must be a non-negative integer count, got {sv!r}")
+    if sv:
+        counts["search_val"] = sv
     tr = spec.get("train")
-    counts["train"] = tr if isinstance(tr, int) and not isinstance(tr, bool) else n - counts["val"] - counts["test"]
+    rest = n - counts["val"] - counts["test"] - sv
+    counts["train"] = tr if isinstance(tr, int) and not isinstance(tr, bool) else rest
     if counts["train"] < 1 or sum(counts.values()) > n:
         raise ValueError(f"Cannot split {n} subjects into {counts}")
     return counts
@@ -353,11 +364,15 @@ def split_subjects(subjects: Sequence[int], spec: dict[str, Any], seed: int = 0)
     counts = _split_counts(len(uniq), spec)
     perm = np.random.default_rng(seed).permutation(len(uniq))
     out, pos = {}, 0
-    for name in SPLITS:
+    for name in ALL_SPLITS:
+        if name not in counts:
+            continue
         out[name] = sorted(int(s) for s in uniq[perm[pos:pos + counts[name]]])
         pos += counts[name]
-    a, b, c = (set(out[n]) for n in SPLITS)
-    assert not (a & b or a & c or b & c), "subject splits overlap"
+    names = list(out)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert not (set(out[a]) & set(out[b])), f"subject splits {a}/{b} overlap"
     return out
 
 
@@ -379,7 +394,7 @@ def split_and_normalise(ds: WindowDataset, spec: dict[str, Any], seed: int = 0
     if ds.subject is None:
         raise ValueError("A subject array is required for subject-wise splitting")
     groups = split_subjects(ds.subject, spec, seed)
-    parts = {name: ds.select(np.isin(ds.subject, groups[name])) for name in SPLITS}
+    parts = {name: ds.select(np.isin(ds.subject, groups[name])) for name in groups}
     if len(parts["train"]) == 0:
         raise ValueError("Train split has no windows")
     mean, std = fit_normaliser(parts["train"].X)
@@ -391,6 +406,47 @@ def split_and_normalise(ds: WindowDataset, spec: dict[str, Any], seed: int = 0
 
 def class_counts(ds: WindowDataset, n_classes: int) -> list[int]:
     return np.bincount(ds.y, minlength=n_classes).tolist() if len(ds) else [0] * n_classes
+
+
+# ------------------------------------------------------------------------------------- provenance / manifest
+def npz_subjects(path: str | Path) -> list[int]:
+    """Sorted unique subject ids stored in an npz (only the ``subject`` array is read)."""
+    with np.load(Path(path), allow_pickle=False) as z:
+        if "subject" not in z.files:
+            raise ValueError(f"{path} has no 'subject' array; subject-wise provenance is impossible")
+        return sorted(int(s) for s in np.unique(z["subject"]))
+
+
+def split_file(data_dir: str | Path, split: str) -> Path:
+    return Path(data_dir) / f"windows_{split}.npz"
+
+
+def build_manifest(data_dir: str | Path, split_seed: int | None = None) -> dict[str, Any]:
+    """sha256 + subject list of every ``windows_<split>.npz`` present, and the train normaliser stats.
+
+    Reads ALL splits including test, so it is only called by ``prepare-data`` (or by hand on legacy data); the
+    training commands read the resulting ``data_manifest.json`` instead of opening the test file.
+    """
+    d = Path(data_dir)
+    files, subjects = {}, {}
+    for name in ALL_SPLITS:
+        p = split_file(d, name)
+        if p.is_file():
+            files[name] = sha256_file(p)
+            subjects[name] = npz_subjects(p)
+    if "train" not in files:
+        raise FileNotFoundError(f"{d} has no windows_train.npz")
+    meta = json.loads(_meta_path(split_file(d, "train")).read_text(encoding="utf-8"))
+    return {"version": 1, "npz_sha256": files, "subjects": subjects, "norm_mean": meta.get("norm_mean"),
+            "norm_std": meta.get("norm_std"),
+            "split_seed": split_seed if split_seed is not None else meta.get("split_seed")}
+
+
+def write_manifest(data_dir: str | Path, split_seed: int | None = None) -> dict[str, Any]:
+    m = build_manifest(data_dir, split_seed)
+    (Path(data_dir) / MANIFEST_NAME).write_text(json.dumps(m, indent=2, sort_keys=True) + chr(10),
+                                                   encoding="utf-8")
+    return m
 
 
 # ---------------------------------------------------------------------------------------------- end to end
@@ -443,6 +499,8 @@ def prepare(cfg: dict[str, Any]) -> tuple[dict[str, WindowDataset], dict[str, An
     dcfg, wcfg, scfg = cfg.get("data", {}), cfg.get("windowing", {}), cfg.get("split", {})
     seed = int(scfg.get("seed", 0))
     spec = {k: scfg[k] for k in SPLITS if k in scfg}
+    if scfg.get("search_val_subjects"):
+        spec["search_val"] = scfg["search_val_subjects"]
     report: dict[str, Any] = {"window_params": {}, "warnings": []}
     if dcfg.get("source_npz"):
         ds = load_npz(dcfg["source_npz"])

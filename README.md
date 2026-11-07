@@ -106,7 +106,7 @@ doi:10.3390/s18041122; dataset DOI 10.24432/C5ZP5C (UCI Machine Learning Reposit
 ```
 pip install -e ".[dev]"                       # phase 1 needs only numpy + pyyaml; ".[ofa]" adds torch/sklearn for later phases
 ofa-transformer prepare-data                  # or: python -m ofa_transformer.cli prepare-data [--config ...] [--set key=value]
-# -> runs/ofa_data/windows_{train,val,test}.npz (+ .meta.json) and data_report.{json,md}
+# -> runs/ofa_data/windows_{train,val,test}.npz (+ .meta.json), data_manifest.json and data_report.{json,md}
 ```
 
 `prepare-data` downloads the 16.9 MB zip once, outside the repo (`$EFFICIENT_INFERENCE_DATA`, else
@@ -139,34 +139,81 @@ parameters). Choices: depth {2,4,6}, d_model {64,96,128}, heads {2,4,8} and FFN 
   slicing logic) that `export.export_onnx` writes with opset 17 and a dynamic batch axis. Tests check sliced vs
   extracted output (<1e-5), gradients confined to the used slice, and ONNX Runtime CPU parity (<1e-4).
 
-### Training (phase 3)
+### Training (phase 3, hardened)
 
 ```bash
 ofa-transformer train-supernet  --config ofa_transformer/configs/train.yaml [--set run.id=main --set seed=1 ...]
-ofa-transformer train-standalone --arch min|max|random:SEED|path/to/arch.json [--set run.id=sa_min]   # baseline
-ofa-transformer evaluate --checkpoint runs/ofa_train/main/supernet_best.pt --arch min --arch max --arch random:3
+ofa-transformer train-supernet  ... --seeds 0 1 2            # one run per seed + <run.id>-aggregate/aggregate.json (mean/std)
+ofa-transformer train-supernet  ... --resume runs/ofa_train/main/supernet_last.pt
+ofa-transformer train-standalone --arch min|max|random:SEED|path/to/arch.json [--variant ce_only|with_kd|compute_matched --teacher runs/ofa_train/main/teacher.pt]
+ofa-transformer evaluate --checkpoint runs/ofa_train/main/supernet_best.pt --arch min --arch max [--ledger PATH --max-archs 5 --force]
 ```
 
 Everything is configured in `ofa_transformer/configs/train.yaml` (`--set a.b=value`; lists such as `stages` are
 replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
 
-- **Progressive shrinking** (`stages`): stage 0 trains the max net only; it is then copied and frozen as the KD
-  teacher. Default schedule (epochs): max only 30, + elastic depth 15, + FFN width 15, + heads 15, + d_model 20. Dims not
-  yet unlocked stay at max. Each step uses the sandwich: max, min of the unlocked space, `sandwich.k_random` random archs
-  (gradients accumulated, one optimiser step).
-- **Distillation** (stages >= 1): `alpha*CE + (1-alpha)*T^2*KL(teacher_soft || student_soft)`, the standard
-  Hinton form (`kd.alpha`, `kd.temperature`); the teacher always runs the max arch.
-- **Augmentation** (training batches only, seeded `torch.Generator`): gaussian noise, per-channel gain, circular shift.
-- **Optimisation**: AdamW, linear warmup + cosine per stage, grad clipping; AMP (bf16 or fp16 + GradScaler) only on CUDA;
-  `device: auto|cpu|cuda` (falls back to CPU); `num_workers: 0` by default (Windows).
-- **Validation** each epoch on the subject-disjoint val windows: accuracy and macro-F1 of the max arch, min arch and the
-  mean over `val.n_random_archs` fixed seeded random archs. The checkpoint with the best mean-subnet val accuracy is kept.
-  Outputs in `runs/<run.out_dir>/<run.id>/`: `history.csv`, `config.resolved.yaml`, `supernet_best.pt`, `metrics.json`.
-- **Standalone baseline**: a plain static net of one arch trained from scratch with CE only, same data/aug/optimiser and
-  total epoch budget (`standalone.*` to override), for the supernet-vs-standalone comparison.
-- **Evaluate** scores the test windows once per run directory: it refuses to run if `test_results.json` already exists
-  next to the checkpoint unless `--force` (guard against peeking). Writes `test_results.{json,md}` (accuracy, macro-F1,
-  per-class recall, params).
+- **Progressive shrinking** (`stages`): stage 0 trains the max net only; it is then (optionally reordered, see below)
+  copied and frozen as the KD teacher (also saved as `teacher.pt`). Default schedule (epochs): max only 30, + elastic
+  depth 15, + FFN width 15, + heads 15, + d_model 20. Each step uses the sandwich: max, min of the unlocked space,
+  `sandwich.k_random` random archs (gradients accumulated, one optimiser step).
+- **Distillation** (stages >= 1): `alpha*CE + (1-alpha)*T^2*KL(teacher_soft || student_soft)`. Teacher logits are
+  computed once per batch and reused across the sandwich. The max arch is trained with CE only by default
+  (`kd.apply_to_max: false`; its teacher is a copy of itself); set `true` for the ablation. The teacher val accuracy,
+  its weight hash at the start and end of training and its frozen/eval state are recorded in `metrics.json`.
+- **Importance reordering** (`reorder.enabled`, default true; the request named `stages.reorder`, but `stages` is a
+  list, so the switch is a top-level block): after stage 0 attention heads (L1 of their output-projection slice), FFN
+  units (L1 of the fc2 column times mean absolute activation on `reorder.n_windows` train windows) and residual
+  channels (L1 over all weights touching the channel) are sorted by importance and the weights are permuted
+  consistently (q/k/v/out, fc1/fc2, all LayerNorm gains/biases, conv stem, positional embedding, classifier input), so
+  "first n" keeps the most important units. The max net function is unchanged (checked at run time; tests require
+  < 1e-5). **Ablation:** `--set reorder.enabled=false` runs the same schedule without it; compare `val_acc_mean` and
+  `val_acc_min` in `history.csv` (use `--seeds` to see whether a difference exceeds the seed noise).
+- **Augmentation** (training batches only, seeded `torch.Generator`): gaussian noise, per-window per-channel gain
+  (`amp_scale`), optional log-normal gain jitter (`gain_jitter`), time shift with zero padding / cropping (no
+  wrap-around), optional electrode rotation by up to `channel_rotation` positions (0 = off, 1 = +-1 electrode).
+- **Optimisation**: AdamW (no weight decay on LayerNorm, biases and the positional embedding), linear warmup + cosine
+  per stage, grad clipping; AMP (bf16 or fp16 + GradScaler) only on CUDA, falls back to CPU. `lr` in `history.csv` is
+  the mean learning rate of the epoch. Python, numpy and torch are seeded globally; torch/numpy/python versions and the
+  device are recorded in `metrics.json`. `supernet_last.pt` is written at the end of every stage; `--resume` continues
+  from it (RNG states included; completed stages, seed, data and KD/aug/sandwich/reorder settings must be unchanged)
+  and reproduces the uninterrupted run exactly on CPU. With `num_workers > 0` results equal `num_workers: 0`
+  (augmentation and shuffling happen in the main process).
+- **Validation** each epoch on the subject-disjoint val windows: accuracy and macro-F1 of the max arch, min arch and
+  the mean over `val.n_random_archs` fixed seeded random archs, plus **per-subject accuracy** for all three
+  (`val_subj_acc_*`: JSON in `history.csv`, dicts in `history.json`). The checkpoint with the best mean-subnet val
+  accuracy is kept. `metrics.json` has subject-level **bootstrap 95% CIs** (`best_val_ci`, `val.bootstrap` resamples)
+  for the selected checkpoint; with a handful of val subjects they are wide, treat differences inside them as noise.
+  Macro-F1 follows scikit-learn (labels fixed to all classes; a class absent from both truth and prediction counts
+  as 0); undefined recalls are `null` in JSON; per-class support per split is in `metrics.json` (`class_support`)
+  and in the test results.
+- **Optional second validation split**: `split.search_val_subjects: N` (data config, default 0 = off) carves N further
+  subjects into `windows_search_val.npz`. `val` is then the **select_val** split (checkpoint selection only) and
+  `search_val` is for the evolutionary search (`train.load_search_val`). **Do not report validation scores of search
+  winners as results**: a winner is picked for having a high score on the search split (winner curse). Report test
+  numbers from `evaluate` for the few archs chosen, or numbers on a split that took no part in any selection.
+- **Standalone baselines** (`train-standalone --variant`): `ce_only` (default, same total epochs as the supernet),
+  `with_kd` (same KD loss from `--teacher`, which must have been trained on the same train split) and
+  `compute_matched` (epochs = ceil(supernet forward/backward passes / steps per epoch); matched in passes, not FLOPs,
+  because the supernet passes include smaller subnets). Init is the matching slice of a fresh same-seed supernet
+  (`standalone.init: supernet_slice`, or `default`); lr schedule family (warmup + cosine), augmentation and optimiser
+  are the same. Val accuracy per epoch, teacher val accuracy and bootstrap CIs are logged.
+- **Data bound to the checkpoint**: `prepare-data` writes `data_manifest.json` (sha256 and subjects of every split).
+  Every checkpoint stores the sha256 of the train/val/test npz files, the subject lists per split and the normaliser
+  statistics; `train-*` refuse overlapping train/val/search_val subjects or files changed since `prepare-data`, and
+  never open the test npz (test hash and subjects come from the manifest). Data directories made before this change
+  need `prepare-data` re-run (or `ofa_transformer.data.write_manifest(dir)`).
+- **Evaluate** (test split) is guarded. (1) The data directory must match the identity stored in the checkpoint
+  (hashes, subjects, normaliser; test subjects must not intersect the train subjects), otherwise it refuses, e.g.
+  after `prepare-data` with another `split.seed`. (2) An append-only, hash-chained **ledger** (`test.ledger`, default
+  `runs/test_ledger.jsonl`, must be outside the run directory) records checkpoint sha256, weights sha256, test npz
+  sha256, timestamp and archs, written BEFORE scoring. A checkpoint already in the ledger (by file hash or weights
+  hash, so copies and re-saves count) is refused unless `--force`, which is itself logged; deleting
+  `test_results.json` does not help. (3) At most `test.max_archs` (default 5) distinct archs per call, also with
+  `--force`; choose archs on val. Limits: the ledger is a plain file, so deleting it as a whole (or truncating its
+  tail) is not detectable, while editing or removing entries in the middle breaks the hash chain; a crash after the
+  ledger write burns the checkpoint (use `--force`, logged). Writes `test_results.{json,md}`.
+- All checkpoints are loaded with `torch.load(weights_only=True)` (`ofa_transformer.checkpoint.load_checkpoint`) and
+  their `kind` is validated.
 
 ### Latency (phase 4)
 

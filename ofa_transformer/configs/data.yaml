@@ -23,6 +23,9 @@ split:
   val: 0.15
   test: 0.15
   seed: 0
+  # Optional extra subject-disjoint validation split (windows_search_val.npz). 0 = off (val is used for both checkpoint
+  # selection and search). >0: `val` = select_val (checkpoint selection ONLY), `search_val` = evolutionary search ONLY.
+  search_val_subjects: 0
 
 output:
   out_dir: runs/ofa_data

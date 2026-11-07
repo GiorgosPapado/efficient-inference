@@ -22,6 +22,7 @@ import numpy as np
 from ort_common import providers as ort_providers
 from ort_common.stats import latency_stats, time_callable
 
+from .checkpoint import load_checkpoint
 from .elastic import ArchConfig, SearchSpace
 
 CUDA = "CUDAExecutionProvider"
@@ -195,7 +196,7 @@ def build_table(cfg: dict[str, Any], space: SearchSpace) -> dict[str, Any]:
     net = ElasticSupernet(space)
     ck = cfg.get("checkpoint")
     if ck:
-        net.load_state_dict(torch.load(ck, map_location="cpu", weights_only=False)["model"])
+        net.load_state_dict(load_checkpoint(ck, ("supernet",))["model"])
     net.eval()
 
     archs = sample_archs(space, int(cfg.get("n_archs", 150)), seed)

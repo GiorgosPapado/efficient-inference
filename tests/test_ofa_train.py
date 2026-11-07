@@ -9,39 +9,10 @@ import pytest
 torch = pytest.importorskip("torch")
 yaml = pytest.importorskip("yaml")
 
+from ofa_helpers import SPACE, STAGES, _windows  # noqa: E402,F401
 from ofa_transformer import cli, data, train  # noqa: E402
 from ofa_transformer.elastic import SearchSpace  # noqa: E402
 from ofa_transformer.supernet import ElasticSupernet  # noqa: E402
-
-SPACE = dict(max_layers=3, max_heads=2, head_dim=4, max_ffn=16, max_d_model=16, depth_choices=(1, 2, 3),
-             heads_choices=(1, 2), ffn_choices=(8, 16), d_model_choices=(8, 16), input_len=32, in_channels=4,
-             num_classes=3, stem_kernel=4, stem_stride=2, stem_padding=1, dropout=0.0)
-STAGES = [
-    {"name": "max_only", "epochs": 1, "lr": 1e-3, "elastic": []},
-    {"name": "depth", "epochs": 2, "lr": 1e-3, "elastic": ["depth"]},
-    {"name": "ffn", "epochs": 2, "lr": 1e-3, "elastic": ["depth", "ffn"]},
-    {"name": "heads", "epochs": 2, "lr": 1e-3, "elastic": ["depth", "ffn", "heads"]},
-    {"name": "d_model", "epochs": 2, "lr": 1e-3, "elastic": ["depth", "ffn", "heads", "d_model"]},
-]
-
-
-def _windows(n, seed):
-    rng = np.random.default_rng(seed)
-    y = rng.integers(0, 3, n)
-    X = rng.normal(size=(n, 32, 4)).astype(np.float32)
-    X[:, :, 0] += y[:, None] * 1.5
-    return data.WindowDataset(X, y, rng.integers(0, 4, n), ["a", "b", "c"])
-
-
-@pytest.fixture()
-def env(tmp_path):
-    d = tmp_path / "npz"
-    for name, n, s in (("train", 96, 1), ("val", 40, 2), ("test", 40, 3)):
-        data.save_npz(d / f"windows_{name}.npz", _windows(n, s))
-    cfg = {"seed": 5, "device": "cpu", "batch_size": 32, "data": {"dir": str(d)}, "search_space": dict(SPACE),
-           "run": {"out_dir": str(tmp_path / "runs"), "id": "r1"}, "stages": [dict(s) for s in STAGES],
-           "val": {"n_random_archs": 3, "arch_seed": 7, "batch_size": 64}}
-    return cfg, tmp_path
 
 
 def _with_id(cfg, rid):
@@ -132,8 +103,18 @@ def test_augment_seeded_and_effective():
     c = train.augment(x, torch.Generator().manual_seed(10), **kw)
     assert a.shape == x.shape and torch.equal(a, b) and not torch.equal(a, c) and not torch.equal(a, x)
     assert torch.equal(train.augment(x, torch.Generator().manual_seed(0)), x)
-    shifted = train.augment(x, torch.Generator().manual_seed(2), max_shift=3)  # circular: a permutation in time
-    assert torch.allclose(shifted.sort(dim=1).values, x.sort(dim=1).values)
+    shifted = train.augment(x, torch.Generator().manual_seed(2), max_shift=3)  # crop/pad, never a wrap-around
+    for i in range(len(x)):
+        for s in range(-3, 4):
+            ref = torch.zeros_like(x[i])
+            if s >= 0:
+                ref[s:] = x[i][:len(x[i]) - s]
+            else:
+                ref[:s] = x[i][-s:]
+            if torch.equal(ref, shifted[i]):
+                break
+        else:
+            raise AssertionError(f"window {i} is not a zero-padded shift of the input")
 
 
 def test_augmentation_train_batches_only(env, monkeypatch):

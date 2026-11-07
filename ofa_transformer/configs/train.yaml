@@ -27,24 +27,43 @@ stages:
   - {name: heads,    epochs: 15, lr: 0.0005, warmup_epochs: 1, elastic: [depth, ffn, heads]}
   - {name: d_model,  epochs: 20, lr: 0.0005, warmup_epochs: 1, elastic: [depth, ffn, heads, d_model]}
 
+# Importance-based reordering (OFA/HAT): after stage 0 the heads, FFN units and residual channels are sorted by
+# importance (the function of the max net is unchanged) so that "first n" keeps the most important ones. The teacher is
+# the reordered net. Set enabled: false (--set reorder.enabled=false) for the no-reordering ablation.
+reorder:
+  enabled: true
+  use_activations: true         # FFN importance = L1(fc2 column) * mean |activation| on n_windows train windows
+  n_windows: 256
+
 sandwich:
   k_random: 2                   # random archs per step besides max and min of the unlocked space
 
 kd:                             # loss = alpha*CE + (1-alpha)*T^2*KL(teacher_soft || student_soft); stages >= 1 only
   alpha: 0.5
   temperature: 4.0
+  apply_to_max: false           # false: the max arch is trained with CE only (teacher == max net); true: KD for it too
 
 augment:                        # training batches only
   noise_std: 0.05               # additive gaussian, in units of the (normalised) signal
   amp_scale: 0.1                # per-channel gain uniform in [1-a, 1+a]
-  max_shift: 4                  # circular time shift in samples, uniform in [-m, m]
+  max_shift: 4                  # time shift in samples, uniform in [-m, m], zero-padded / cropped (no wrap-around)
+  gain_jitter: 0.0              # per-window per-channel log-normal gain exp(N(0, s^2)); 0 = off
+  channel_rotation: 0           # per-window cyclic shift of the electrodes by an int in [-r, r]; 0 = off, 1 = +-1
 
 val:
   n_random_archs: 8             # fixed seeded set of random archs for the "mean subnet" metric
   arch_seed: 1234
   batch_size: 512
+  bootstrap: 1000               # subject-level bootstrap resamples for the CIs of the final val numbers (0 = off)
 
 standalone:
   epochs: null                  # null -> sum of stage epochs (same budget as the supernet)
   lr: null                      # null -> lr of stage 0
   warmup_epochs: null           # null -> warmup of stage 0
+  variant: ce_only              # ce_only | with_kd (needs teacher) | compute_matched (epochs scaled to the supernet's passes)
+  teacher: null                 # checkpoint for with_kd, e.g. runs/ofa_train/main/teacher.pt (same train data required)
+  init: supernet_slice          # supernet_slice: slice of a fresh same-seed supernet | default: PyTorch default init
+
+test:                           # guards of `evaluate` (see README)
+  ledger: runs/test_ledger.jsonl   # append-only, must be OUTSIDE the run directory
+  max_archs: 5                  # max distinct archs scored per evaluate call

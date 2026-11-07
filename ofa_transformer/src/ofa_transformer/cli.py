@@ -19,15 +19,27 @@ def build_parser() -> argparse.ArgumentParser:
                      help="override a config value, e.g. windowing.window_ms=250 (repeatable)")
     ts = sub.add_parser("train-supernet", help="progressive-shrinking supernet training with sandwich + KD")
     _train_args(ts)
+    ts.add_argument("--resume", default=None, metavar="supernet_last.pt",
+                    help="continue a run from its supernet_last.pt (saved at the end of every stage)")
+    ts.add_argument("--seeds", type=int, nargs="+", default=None, metavar="SEED",
+                    help="train one supernet per seed and write <run.id>-aggregate/aggregate.json (mean/std)")
     tsa = sub.add_parser("train-standalone", help="train one arch from scratch with the same budget (baseline)")
     _train_args(tsa)
+    tsa.add_argument("--variant", choices=["ce_only", "with_kd", "compute_matched"], default=None,
+                     help="ce_only (default), with_kd (needs --teacher) or compute_matched (pass-matched epochs)")
+    tsa.add_argument("--teacher", default=None, help="teacher checkpoint for with_kd (e.g. <run>/teacher.pt)")
     tsa.add_argument("--arch", required=True, help="min | max | random:SEED | path to a json/yaml arch file")
     ev = sub.add_parser("evaluate", help="score the TEST windows once for a checkpoint (guarded against re-runs)")
     _train_args(ev)
     ev.add_argument("--checkpoint", required=True, help="supernet_best.pt or standalone_best.pt")
     ev.add_argument("--arch", action="append", default=[], dest="archs",
                     help="arch spec (repeatable; default: min and max); supernet checkpoints only")
-    ev.add_argument("--force", action="store_true", help="overwrite an existing test_results.json")
+    ev.add_argument("--force", action="store_true",
+                    help="score although the checkpoint is in the test ledger / test_results.json exists (logged)")
+    ev.add_argument("--ledger", default=None,
+                    help="append-only test ledger (default: test.ledger = runs/test_ledger.jsonl)")
+    ev.add_argument("--max-archs", type=int, default=None,
+                    help="cap on archs scored per call (default: test.max_archs = 5)")
     bl = sub.add_parser("build-latency-table", help="export sampled subnets to ONNX and measure CPU latency")
     fl = sub.add_parser("fit-latency-predictor", help="fit + cross-validate the latency predictor on the table")
     for q in (bl, fl):
@@ -48,8 +60,14 @@ def prepare_data(cfg: dict) -> dict:
     parts, report = data.prepare(cfg)
     out = Path(cfg.get("output", {}).get("out_dir", "runs/ofa_data"))
     out.mkdir(parents=True, exist_ok=True)
+    (out / data.MANIFEST_NAME).unlink(missing_ok=True)
+    for name in data.ALL_SPLITS:  # remove stale files of splits that this run does not produce
+        if name not in parts:
+            for stale in (out / f"windows_{name}.npz", out / f"windows_{name}.meta.json"):
+                stale.unlink(missing_ok=True)
     for name, ds in parts.items():
         data.save_npz(out / f"windows_{name}.npz", ds)
+    data.write_manifest(out, int(cfg.get("split", {}).get("seed", 0)))
     (out / "data_report.json").write_text(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n",
                                           encoding="utf-8")
     (out / "data_report.md").write_text(data.report_markdown(report), encoding="utf-8")
@@ -59,17 +77,26 @@ def prepare_data(cfg: dict) -> dict:
 def _run_train_command(args, cfg: dict) -> int:
     from ofa_transformer import train  # torch is only needed for the training commands
 
-    if args.command == "train-supernet":
-        m = train.train_supernet(cfg)
+    if args.command == "train-supernet" and args.seeds:
+        if args.resume:
+            raise SystemExit("--resume and --seeds cannot be combined")
+        agg = train.train_supernet_seeds(cfg, args.seeds)
+        print(f"aggregate over seeds {agg['seeds']}: {agg['dir']}/aggregate.json")
+        for k, v in agg["metrics"].items():
+            if k.startswith("val_acc"):
+                print(f"  {k}: mean {v['mean']:.4f} std {v['std'] if v['std'] is None else round(v['std'], 4)}")
+    elif args.command == "train-supernet":
+        m = train.train_supernet(cfg, resume=args.resume)
         print(f"run dir: {m['run_dir']}  wall time {m['wall_time_s']:.0f}s")
         b = m["best"]
         print(f"best epoch {b['epoch']}: val acc max {b['val_acc_max']:.4f} min {b['val_acc_min']:.4f} "
               f"mean {b['val_acc_mean']:.4f}")
     elif args.command == "train-standalone":
-        m = train.train_standalone(cfg, args.arch)
+        m = train.train_standalone(cfg, args.arch, args.variant, args.teacher)
         print(f"run dir: {m['run_dir']}  params {m['params']:,}  best val acc {m['best']['val_acc']:.4f}")
     else:
-        rep = train.evaluate_checkpoint(args.checkpoint, args.archs, cfg, force=args.force)
+        rep = train.evaluate_checkpoint(args.checkpoint, args.archs, cfg, force=args.force, ledger=args.ledger,
+                                        max_archs=args.max_archs)
         for r in rep["results"]:
             print(f"{r['arch_spec']}: params {r['params']:,} test acc {r['accuracy']:.4f} macro-F1 {r['macro_f1']:.4f}")
     return 0
