@@ -243,6 +243,19 @@ ofa-transformer fit-latency-predictor  --config ofa_transformer/configs/latency.
 - **Caveat**: these are ONNX Runtime CPU latencies on the machine that ran the benchmark, a proxy for Unity/WebXR
   and not a measurement of it. On a shared laptop per-arch noise is large (see `noise_rel`); the predictor averages over it.
 
+### Evolutionary search (phase 5)
+
+```
+ofa-transformer search --config ofa_transformer/configs/search.yaml [--set search.generations=5 ...]
+```
+
+Runs one evolutionary search per latency / size budget on the supernet, using its accuracy on the `search_val` split
+as the oracle (`ofa_transformer.search_adapter.build_accuracy_fn`). It refuses a checkpoint whose data hashes,
+subjects or normaliser do not match the prepared data, and never reads the test split. Requires `prepare-data` with
+`split.search_val_subjects > 0` before training. Output: `runs/ofa_search/{search_result.json,frontier.md,history.csv}`.
+Search winners are optimistically biased (winner's curse): retrain them standalone and compare ranks before
+reporting anything (no search results exist yet). Details: [ofa_transformer/SEARCH.md](ofa_transformer/SEARCH.md).
+
 ## Reproduce
 
 Python 3.10+. From the repo root:

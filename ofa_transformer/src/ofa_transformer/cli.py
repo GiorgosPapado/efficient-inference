@@ -40,6 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="append-only test ledger (default: test.ledger = runs/test_ledger.jsonl)")
     ev.add_argument("--max-archs", type=int, default=None,
                     help="cap on archs scored per call (default: test.max_archs = 5)")
+    se = sub.add_parser("search", help="evolutionary search over the supernet on the search_val split")
+    se.add_argument("--config", default="ofa_transformer/configs/search.yaml")
+    se.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a config value, e.g. search.population_size=20 (repeatable)")
     bl = sub.add_parser("build-latency-table", help="export sampled subnets to ONNX and measure CPU latency")
     fl = sub.add_parser("fit-latency-predictor", help="fit + cross-validate the latency predictor on the table")
     for q in (bl, fl):
@@ -130,6 +134,13 @@ def _run_latency_command(args, cfg: dict) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = apply_overrides(load_yaml(args.config), args.overrides)
+    if args.command == "search":
+        from ofa_transformer import search_adapter
+
+        fr = search_adapter.run_search(cfg)
+        print(f"wrote {cfg.get('out_dir', 'runs/ofa_search')}/search_result.json and frontier.md "
+              f"({len(fr.evaluated)} distinct archs scored on {cfg.get('split', 'search_val')})")
+        return 0
     if args.command in ("build-latency-table", "fit-latency-predictor"):
         return _run_latency_command(args, cfg)
     if args.command != "prepare-data":
