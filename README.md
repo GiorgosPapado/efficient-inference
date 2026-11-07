@@ -194,7 +194,12 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
 - **Standalone baselines** (`train-standalone --variant`): `ce_only` (default, same total epochs as the supernet),
   `with_kd` (same KD loss from `--teacher`, which must have been trained on the same train split) and
   `compute_matched` (epochs = ceil(supernet forward/backward passes / steps per epoch); matched in passes, not FLOPs,
-  because the supernet passes include smaller subnets). Init is the matching slice of a fresh same-seed supernet
+  because the supernet passes include smaller subnets; `--set standalone.match=flops` instead matches analytic
+  training MACs, 3x the forward MACs of the sandwich archs summed over all steps, teacher/reorder/eval excluded).
+  `ofa-transformer study --seeds 0 1 2 --split-seeds 0 1 2 --data-root DIR [--archs min max]` trains every
+  (split seed, seed) cell on `DIR/split<k>` (prepared with `prepare-data --set split.seed=k`) and writes one
+  `study_report.md` with mean, sample std and bootstrap CI of the mean. Reports state that `val` (select_val) picks
+  checkpoints, `search_val` is search-only, and that numbers on a selection split are optimistic (winner's curse). Init is the matching slice of a fresh same-seed supernet
   (`standalone.init: supernet_slice`, or `default`); lr schedule family (warmup + cosine), augmentation and optimiser
   are the same. Val accuracy per epoch, teacher val accuracy and bootstrap CIs are logged.
 - **Data bound to the checkpoint**: `prepare-data` writes `data_manifest.json` (sha256 and subjects of every split).
