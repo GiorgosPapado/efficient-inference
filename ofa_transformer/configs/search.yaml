@@ -1,7 +1,7 @@
 # Evolutionary search (phase 5). Accuracies come from the SEARCH validation split: re-check winners elsewhere.
 seed: 0
-checkpoint: runs/ofa_train/last.pt       # supernet checkpoint (used by the accuracy adapter, implemented later)
-data_dir: data/ofa
+checkpoint: runs/ofa_train/main/supernet_best.pt   # supernet checkpoint (search_adapter.build_accuracy_fn)
+data_dir: runs/ofa_data                # needs split.search_val_subjects > 0 at prepare-data time
 split: search_val
 predictor: runs/ofa_latency/predictor.json
 out_dir: runs/ofa_search

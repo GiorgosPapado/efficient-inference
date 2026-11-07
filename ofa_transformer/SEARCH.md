@@ -55,15 +55,37 @@ predictor's `onnx_bytes_fit` (default 4 bytes/param).
 `AccuracyFn = Callable[[ArchConfig], float | dict]`. A dict must contain `accuracy` and may contain `per_subject`
 (list of per-subject accuracies, for later bootstrap confidence intervals).
 
-A later step implements the adapter (not part of this phase):
+The adapter lives in `ofa_transformer/search_adapter.py` (needs torch):
 
 ```python
 def build_accuracy_fn(checkpoint, data_dir, split="search_val") -> AccuracyFn: ...
 ```
 
-It loads the supernet, activates each sub-architecture, optionally re-calibrates normalisation statistics, and
-returns accuracy (plus per-subject accuracy) on the given split. Because every arch is evaluated at most once per
-search (cache), the cost is `evaluations` supernet passes over that split.
+It loads the supernet (`weights_only`), activates each sub-architecture and returns `{"accuracy", "per_subject"}`
+(per-subject list ordered by subject id) on the given split. The supernet uses pre-LN blocks without batch norm, so
+no normalisation re-calibration is done. Because every arch is evaluated at most once per search (cache), the cost
+is `evaluations` supernet passes over that split.
+
+Guards:
+
+- The checkpoint is bound to the data: npz sha256 of train/val/the chosen split, all subject lists and the
+  normaliser statistics must equal the ones stored at training time, otherwise `DataMismatchError`. A checkpoint
+  without a data identity is refused.
+- Only `search_val` (default) and `val` are accepted. `train` and `test` raise `ValueError`; the test npz is never
+  opened (its hash is only compared through `data_manifest.json`) and the test ledger is never touched.
+- `search_val` exists only if `prepare-data` ran with `split.search_val_subjects > 0` before training.
+  `val` is the select split used for checkpoint selection, so scores on it are more optimistic.
+
+CLI (`configs/search.yaml`, any value overridable with `--set`):
+
+```
+ofa-transformer search --config ofa_transformer/configs/search.yaml \
+    [--set checkpoint=runs/ofa_train/main/supernet_best.pt --set search.generations=5 ...]
+# -> runs/ofa_search/{search_result.json,frontier.md,history.csv[,frontier.png]}
+```
+
+The latency predictor is optional (`predictor.json`); without it only `max_params` / `max_macs` budgets work and
+`latency_quantiles` cannot be used (set `budgets` explicitly).
 
 ## Winner's-curse caveat
 
