@@ -325,6 +325,12 @@ Fine-tune a small detector (torchvision SSDLite, a reproduction of 2023 YOLO-NAS
 CC BY 4.0; set `THERMAL_DATA_DIR`). Sanity numbers use the COCO-pretrained, not fine-tuned model. See
 [thermal_detection/README.md](thermal_detection/README.md). Install with `pip install -e ".[thermal,dev]"`, run `thermal-detection --help`.
 
+## spatial_captioning: voxreality ONNX captioning and VQA benchmarks
+
+Latency (with and without KV cache), fp16/INT8 output agreement and a VQA-graph benchmark for the author's Hugging Face
+ONNX models, using each model's own preprocessing config. No accuracy claims. See
+[spatial_captioning/README.md](spatial_captioning/README.md). Install with `pip install -e ".[spatial,dev]"`.
+
 ## License
 
 Code: MIT, see [LICENSE](LICENSE) (copyright line has a TODO to confirm the full name).
