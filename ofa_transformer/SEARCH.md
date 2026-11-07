@@ -1,0 +1,74 @@
+# Evolutionary architecture search (phase 5)
+
+Module: `ofa_transformer/src/ofa_transformer/search.py`. Config template: `configs/search.yaml`.
+The core is torch-free and decoupled from training: the accuracy oracle is injected as a callable.
+
+## Algorithm
+
+Per budget, one evolutionary search (OFA / HAT style):
+
+1. Genome = `(depth, d_model, heads[L], ffn[L])`, `L = max(depth_choices)`. Only the first `depth` entries of
+   `heads`/`ffn` are decoded into the `ArchConfig`. Slots beyond the active depth are **latent genes**: they are
+   kept and inherited but ignored, so every genome decodes to an arch that passes `SearchSpace.validate` and
+   `encode`, and a later depth increase reuses them. `elastic.py` is not modified.
+2. Initial population: the min arch plus random feasible, de-duplicated archs (rejection sampling, `max_tries`
+   attempts each).
+3. Each generation: evaluate (cached), keep the top `parent_ratio` as parents (elitism, unchanged), then fill the
+   rest half by mutation (each gene resampled with probability `mutation_prob`) and half by uniform crossover of two
+   parents. Children are rejection-sampled until feasible and not already in the population; if that fails, a
+   random feasible arch is used.
+4. `generations + 1` populations are evaluated; the per-generation history records best, mean, population size and
+   cumulative evaluations. Top-k are the k best distinct archs ever evaluated.
+
+An infeasible budget (even the smallest arch violates it) raises `InfeasibleBudgetError`.
+
+## Parameters
+
+| parameter | default | meaning |
+|---|---|---|
+| `population_size` | 100 | individuals per generation |
+| `generations` | 30 | evolution rounds |
+| `parent_ratio` | 0.25 | fraction kept as parents/elites |
+| `mutation_prob` | 0.1 | per-gene resample probability |
+| `max_tries` | 200 | rejection-sampling attempts per individual |
+| `top_k` | 5 | distinct archs returned per budget |
+| `seed` | 0 | numpy `Generator` seed; runs are deterministic |
+
+`Budget(max_latency_ms, max_params, max_macs, max_onnx_bytes)`: any subset; all set limits must hold. Latency uses
+`LatencyPredictor.predict` (ms, loaded from `predictor.json`); params/MACs are analytic; ONNX bytes use the
+predictor's `onnx_bytes_fit` (default 4 bytes/param).
+
+## API summary
+
+- `EvolutionSearch(space, accuracy_fn, budget, predictor, ...).run() -> SearchResult`
+- `random_search(...)` (same number of evaluations) and `largest_feasible_arch` / `largest_arch_baseline` (greedy
+  shrink from the max arch; one evaluation).
+- `search_frontier(space, budgets | quantiles, accuracy_fn, predictor, ...) -> FrontierResult`: one EA per budget
+  (explicit or latency quantiles of the predictor over a random sample), baselines at equal evaluation count,
+  Pareto fronts (accuracy vs predicted latency, accuracy vs params) over all EA-evaluated archs.
+- `pareto_front(costs, accuracies)`, `rank_agreement(a, b)` (Kendall tau-b, Spearman rho).
+- `save_results(frontier, out_dir)` writes `search_result.json`, `frontier.md`, `history.csv`, and `frontier.png`
+  when matplotlib is installed.
+
+## Plugging in the real supernet accuracy
+
+`AccuracyFn = Callable[[ArchConfig], float | dict]`. A dict must contain `accuracy` and may contain `per_subject`
+(list of per-subject accuracies, for later bootstrap confidence intervals).
+
+A later step implements the adapter (not part of this phase):
+
+```python
+def build_accuracy_fn(checkpoint, data_dir, split="search_val") -> AccuracyFn: ...
+```
+
+It loads the supernet, activates each sub-architecture, optionally re-calibrates normalisation statistics, and
+returns accuracy (plus per-subject accuracy) on the given split. Because every arch is evaluated at most once per
+search (cache), the cost is `evaluations` supernet passes over that split.
+
+## Winner's-curse caveat
+
+The search picks the maximum over thousands of noisy supernet accuracy estimates on one split, so the winner's
+reported accuracy is optimistically biased, and the supernet ranking need not match standalone training. Before
+reporting any result: re-evaluate winners on a different split, retrain them standalone, and use `rank_agreement`
+on a sample of archs (supernet vs standalone accuracy) to check how far the supernet can be trusted. Every
+generated `frontier.md` carries an explicit warning line to this effect.
