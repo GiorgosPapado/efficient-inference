@@ -39,6 +39,17 @@ from .supernet import ElasticSupernet
 
 UNLOCK_ORDER = ("depth", "ffn", "heads", "d_model")
 VARIANTS = ("ce_only", "with_kd", "compute_matched")
+MATCH_MODES = ("passes", "flops")
+
+# Stated verbatim in every generated report. `val` is the SELECT split (checkpoint choice); `search_val` is the
+# SEARCH split (architecture search); `test` is touched once by `evaluate`.
+SPLIT_USAGE = ("Split usage: `val` (select_val) picks the checkpoint/epoch during training; `search_val` is only for "
+               "the architecture search (never for checkpoint selection); `test` is scored once per checkpoint by "
+               "`evaluate`.")
+WINNERS_CURSE = ("Winner's curse: any number on a split that was used to pick the winner (best epoch on select_val, "
+                 "top architecture on search_val) is optimistically biased. Report only numbers on a split that did "
+                 "not take part in the selection (test, scored once), and confirm searched architectures by "
+                 "standalone retraining.")
 
 DEFAULTS: dict[str, Any] = {
     "seed": 0, "device": "auto", "num_workers": 0, "batch_size": 128, "grad_clip": 1.0, "weight_decay": 0.01,
@@ -53,7 +64,7 @@ DEFAULTS: dict[str, Any] = {
     "augment": {"noise_std": 0.05, "amp_scale": 0.1, "max_shift": 4, "gain_jitter": 0.0, "channel_rotation": 0},
     "val": {"n_random_archs": 8, "arch_seed": 1234, "batch_size": 512, "bootstrap": 1000},
     "standalone": {"epochs": None, "lr": None, "warmup_epochs": None, "variant": "ce_only", "teacher": None,
-                   "init": "supernet_slice"},
+                   "init": "supernet_slice", "match": "passes"},
     "test": {"ledger": "runs/test_ledger.jsonl", "max_archs": 5},
 }
 
@@ -88,6 +99,8 @@ def resolve_config(cfg: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("device must be auto, cpu or cuda")
     if cfg["standalone"]["variant"] not in VARIANTS:
         raise ValueError(f"standalone.variant must be one of {VARIANTS}")
+    if cfg["standalone"]["match"] not in MATCH_MODES:
+        raise ValueError(f"standalone.match must be one of {MATCH_MODES}")
     if cfg["standalone"]["init"] not in ("supernet_slice", "default"):
         raise ValueError("standalone.init must be supernet_slice or default")
     if int(cfg["test"]["max_archs"]) < 1:
@@ -608,8 +621,10 @@ def train_supernet(cfg: dict[str, Any], resume: str | Path | None = None) -> dic
                    "val": state["teacher_val"], "sha256_start": state["teacher_sha_start"],
                    "sha256_end": state_sha256(teacher.state_dict()), "training": teacher.training,
                    "requires_grad_any": any(p.requires_grad for p in teacher.parameters())},
-               "kd": dict(cfg["kd"]), "selection": "best mean-subnet val accuracy (select_val split)"}
+               "kd": dict(cfg["kd"]), "selection": "best mean-subnet val accuracy (select_val split)",
+               "split_usage": SPLIT_USAGE, "caveat": WINNERS_CURSE}
     (run / "metrics.json").write_text(dumps(metrics), encoding="utf-8")
+    (run / "report.md").write_text(run_report_markdown(metrics), encoding="utf-8")
     return metrics
 
 
@@ -718,18 +733,57 @@ def load_teacher(path: str | Path, space: SearchSpace, device: torch.device, ide
                          "weights_sha256": state_sha256(ck["model"]), "kind": ck["kind"], "arch": arch.to_dict()}
 
 
-def standalone_epochs(cfg: dict[str, Any], steps_per_epoch: int) -> tuple[int, dict[str, Any]]:
-    """Epochs for the variant and the pass accounting. ``compute_matched`` equalises the number of forward/backward
-    passes (sum over stages of epochs * steps * sandwich size, rounded up) - NOT FLOPs: the supernet's passes include
-    smaller subnets, so a matched standalone gets more FLOPs than the supernet's average pass."""
+def supernet_train_macs(cfg: dict[str, Any], space: SearchSpace, steps_per_epoch: int, n_draws: int = 256) -> float:
+    """Training MACs of the supernet schedule (student forward only, per sample, summed over all optimiser steps).
+
+    Per stage: steps * (MACs of max + min + k random archs), where the expected MACs of the sampled archs are the mean
+    over ``n_draws`` seeded draws of the same sampler the training loop uses. Teacher forwards, reordering and
+    validation are excluded (also on the standalone side), so the budget compares student optimisation work only."""
+    from .latency import count_macs
+
+    k, rng = int(cfg["sandwich"]["k_random"]), random.Random(int(cfg["seed"]))
+    total = 0.0
+    for st in cfg["stages"]:
+        unlocked = frozenset(st["elastic"])
+        per_step = [sum(count_macs(space, a) for a in sample_sandwich(space, unlocked, rng, k))
+                    for _ in range(n_draws if unlocked else 1)]
+        total += int(st["epochs"]) * steps_per_epoch * float(np.mean(per_step))
+    return total
+
+
+def standalone_epochs(cfg: dict[str, Any], steps_per_epoch: int, space: SearchSpace | None = None,
+                      arch: ArchConfig | None = None) -> tuple[int, dict[str, Any]]:
+    """Epochs for the variant and the budget accounting.
+
+    ``compute_matched`` equalises the budget with the supernet schedule under ``standalone.match``:
+    ``passes`` (default) = forward/backward passes, sum over stages of epochs * steps * sandwich size, rounded up.
+    This is
+    NOT FLOPs: the supernet's passes include smaller subnets, so a pass-matched standalone gets more FLOPs than the
+    supernet's average pass. ``flops`` = analytic training MACs (see
+    :func:`supernet_train_macs`; backward = 2x forward, so train MACs = 3x forward MACs, a factor that
+    cancels in the ratio): epochs = ceil(supernet MACs / (steps * MACs(arch))). Needs ``space`` and ``arch``."""
     sa, k = cfg["standalone"], int(cfg["sandwich"]["k_random"])
     sup_passes = sum(int(s["epochs"]) * steps_per_epoch * sandwich_size(s, k) for s in cfg["stages"])
+    info: dict[str, Any] = {"supernet_passes": sup_passes, "steps_per_epoch": steps_per_epoch,
+                            "match": sa["match"] if sa["variant"] == "compute_matched" else None}
     if sa["variant"] == "compute_matched":
-        epochs = int(sa["epochs"] or math.ceil(sup_passes / steps_per_epoch))
+        if sa["epochs"]:
+            epochs = int(sa["epochs"])
+        elif sa["match"] == "flops":
+            if space is None or arch is None:
+                raise ValueError("standalone.match=flops needs the search space and the arch")
+            from .latency import count_macs
+
+            sup = supernet_train_macs(cfg, space, steps_per_epoch)
+            epochs = max(1, math.ceil(sup / (steps_per_epoch * count_macs(space, arch))))
+            info.update({"supernet_train_macs": 3 * sup, "standalone_train_macs": 3 * epochs * steps_per_epoch
+                         * count_macs(space, arch)})
+        else:
+            epochs = math.ceil(sup_passes / steps_per_epoch)
     else:
         epochs = int(sa["epochs"] or sum(int(s["epochs"]) for s in cfg["stages"]))
-    return epochs, {"supernet_passes": sup_passes, "standalone_passes": epochs * steps_per_epoch,
-                    "steps_per_epoch": steps_per_epoch}
+    info["standalone_passes"] = epochs * steps_per_epoch
+    return epochs, info
 
 
 def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = None,
@@ -757,7 +811,7 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
 
     sa, st0 = cfg["standalone"], cfg["stages"][0]
     loader, amp = make_train_loader(train_ds, cfg), _Amp(cfg, device)
-    epochs, passes = standalone_epochs(cfg, len(loader))
+    epochs, passes = standalone_epochs(cfg, len(loader), space, arch)
     lr = float(sa["lr"] or st0["lr"])
     warm = float(st0["warmup_epochs"] if sa["warmup_epochs"] is None else sa["warmup_epochs"])
     if sa["init"] == "supernet_slice":
@@ -818,8 +872,10 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
                "final": history[-1], "best_val_ci": ci, "params": count_parameters(model),
                "init": sa["init"], "teacher": t_info, "teacher_val": t_val, "test_split_used": False,
                "class_support": {"train": class_support(train_ds, n_cls), "val": class_support(val_ds, n_cls)},
-               "data_identity": ident, "selection": "best val accuracy (select_val split)"}
+               "data_identity": ident, "selection": "best val accuracy (select_val split)",
+               "split_usage": SPLIT_USAGE, "caveat": WINNERS_CURSE}
     (run / "metrics.json").write_text(dumps(metrics), encoding="utf-8")
+    (run / "report.md").write_text(run_report_markdown(metrics), encoding="utf-8")
     return metrics
 
 
@@ -900,6 +956,21 @@ def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict
     return report
 
 
+def run_report_markdown(m: dict[str, Any]) -> str:
+    """Short training-run report; always states the split usage and the winner's-curse caveat."""
+    b = m["best"]
+    lines = [f"# {m['kind']} run (seed {m['seed']})", "", f"Selection: {m['selection']}.", ""]
+    if m["kind"] == "supernet":
+        lines.append(f"Selected epoch {b['epoch']}: select_val accuracy max {b['val_acc_max']:.4f}, min "
+                     f"{b['val_acc_min']:.4f}, mean subnet {b['val_acc_mean']:.4f}.")
+    else:
+        lines += [f"Variant {m['variant']}, arch {m['arch_spec']}, {m['epochs']} epochs; selected epoch "
+                  f"{b['epoch']}: select_val accuracy {b['val_acc']:.4f}.", "", f"Budget accounting: {m['passes']}"]
+    lines += ["", "These are select_val numbers (optimistic, the checkpoint was chosen on them), not test results.",
+              "", SPLIT_USAGE, "", WINNERS_CURSE, ""]
+    return "\n".join(lines)
+
+
 def results_markdown(rep: dict[str, Any]) -> str:
     names = rep["class_names"] or [str(i) for i in range(len(rep["results"][0]["per_class_recall"]))]
     lines = [f"# Test results ({rep['kind']}, checkpoint epoch {rep['checkpoint_epoch']}, n={rep['n_test']})", "",
@@ -908,4 +979,6 @@ def results_markdown(rep: dict[str, Any]) -> str:
     for r in rep["results"]:
         rec = " | ".join("n/a" if v is None else f"{v:.3f}" for v in r["per_class_recall"])
         lines.append(f"| {r['arch_spec']} | {r['params']:,} | {r['accuracy']:.4f} | {r['macro_f1']:.4f} | {rec} |")
+    lines += ["", "Test numbers are from the one-shot test split (not used for any selection).", SPLIT_USAGE,
+              "", WINNERS_CURSE]
     return "\n".join(lines) + "\n"

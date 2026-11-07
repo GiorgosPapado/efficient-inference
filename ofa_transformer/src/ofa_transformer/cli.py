@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ofa_transformer import data
+from ofa_transformer import data, study
 from ort_common.config import apply_overrides, load_yaml
 
 
@@ -40,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="append-only test ledger (default: test.ledger = runs/test_ledger.jsonl)")
     ev.add_argument("--max-archs", type=int, default=None,
                     help="cap on archs scored per call (default: test.max_archs = 5)")
+    study.add_parser(sub)
     bl = sub.add_parser("build-latency-table", help="export sampled subnets to ONNX and measure CPU latency")
     fl = sub.add_parser("fit-latency-predictor", help="fit + cross-validate the latency predictor on the table")
     for q in (bl, fl):
@@ -132,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = apply_overrides(load_yaml(args.config), args.overrides)
     if args.command in ("build-latency-table", "fit-latency-predictor"):
         return _run_latency_command(args, cfg)
+    if args.command == "study":
+        return study.run(args, cfg)
     if args.command != "prepare-data":
         return _run_train_command(args, cfg)
     report = prepare_data(cfg)
