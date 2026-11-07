@@ -103,6 +103,8 @@ gestures plus "extended palm" for only 2 subjects. Licence CC BY 4.0. Cite: Lobo
 Kazantsev V., Makarov V.A., "Latent Factors Limiting the Performance of sEMG-Interfaces", Sensors 18(4):1122, 2018,
 doi:10.3390/s18041122; dataset DOI 10.24432/C5ZP5C (UCI Machine Learning Repository).
 
+Running on a GPU (RTX 3060, Windows): see [ofa_transformer/GPU_GUIDE.md](ofa_transformer/GPU_GUIDE.md).
+
 ```
 pip install -e ".[dev]"                       # phase 1 needs only numpy + pyyaml; ".[ofa]" adds torch/sklearn for later phases
 ofa-transformer prepare-data                  # or: python -m ofa_transformer.cli prepare-data [--config ...] [--set key=value]
