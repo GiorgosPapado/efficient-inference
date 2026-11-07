@@ -82,7 +82,9 @@ git-ignored). No full training was run while building this module.
 ## Sanity run (COCO-pretrained detector, NOT fine-tuned)
 
 These numbers only show that the pipeline works end to end. **They are not a result for the thermal task**: the
-detector has seen no thermal data. Subset `short`, first 200 test images (158 person boxes), CPU only,
+detector has seen no thermal data. Subset `short`, an evenly spaced slice of 200 test images chosen by `list_split(limit=200)` (158 person boxes; the
+config default `evaluate.images` is 100, so this run used a larger limit than the default, and the exact command line
+was not recorded), CPU only,
 onnxruntime 1.31.1, torch 2.15 CPU.
 
 | variant | AP@0.5 | AP@[.5:.95] | delta AP@0.5 vs PyTorch | file size |
@@ -97,7 +99,7 @@ build of onnxruntime), Intel 12-thread laptop CPU, warmup 30, 200 repeats, 4 int
 on a shared machine: fp32 median 13.5 / 13.6 / 17.7 ms (p95 20 to 28 ms); INT8 median 14.5 / 15.9 / 15.0 ms
 (p95 20 to 27 ms). Run-to-run variation (also between 9 and 19 ms in earlier default-thread runs) is as large as the
 fp32 vs INT8 difference, so **INT8 gave a 3x smaller file but no measurable CPU speed-up for this small depthwise
-network** (fp16 is also not faster on CPU). A GPU benchmark was not run.
+network** (fp16 latency was not measured). A GPU benchmark was not run.
 
 ## Licences
 
