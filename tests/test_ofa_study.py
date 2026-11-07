@@ -90,6 +90,23 @@ def test_study_driver_and_report(env, capsys):
         study.run_study(cfg, [], dirs)
 
 
+def test_with_kd_rejected_before_training(env, monkeypatch):
+    cfg, tmp = env
+    monkeypatch.setattr(train, "train_supernet", lambda *a, **k: pytest.fail("training started"))
+    with pytest.raises(ValueError, match="ce_only"):
+        study.run_study(cfg, [1], {0: str(tmp)}, ["min"], variant="with_kd")
+
+
+def test_compute_matched_ignores_standalone_epochs(env):
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])], "standalone": {"epochs": 5}}
+    res = study.run_study(cfg, [1], {0: str(_split_dir(tmp, 0))}, ["min"], n_boot=0)
+    sa = res["cells"][0]["standalone"]["min"]
+    assert sa["epochs"] != 5 and sa["match"] == "passes"
+    md = (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
+    assert "match passes" in md and f"epochs per cell [{sa['epochs']}]" in md
+
+
 def test_reports_state_split_usage_and_caveat(env):
     cfg, tmp = env
     m = train.train_supernet(cfg)

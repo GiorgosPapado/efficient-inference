@@ -62,11 +62,18 @@ def run_study(cfg: dict[str, Any], seeds: list[int], split_dirs: dict[int, str],
     """Train every (split seed, seed) cell and write ``<out_dir>/<id>-study/{study.json,study_report.md}``.
 
     ``standalone_archs`` (arch specs) get one standalone run per cell with ``variant`` (default: compute-matched).
-    ``cfg`` is a train config; its ``data.dir`` is replaced per split seed."""
+    ``cfg`` is a train config; its ``data.dir`` is replaced per split seed.
+
+    ``variant="with_kd"`` is rejected up front when standalone archs are requested (the study has no teacher; use
+    ce_only or compute_matched). For ``compute_matched`` a non-zero ``standalone.epochs`` would silently override
+    the FLOP/pass matching, so it is cleared per cell; the effective match mode and epochs go in the report."""
     from . import train
 
     if not seeds or not split_dirs:
         raise ValueError("need at least one seed and one split seed")
+    if variant == "with_kd" and standalone_archs:
+        raise ValueError("variant 'with_kd' needs a teacher checkpoint, which the study does not take; "
+                         "use 'ce_only' or 'compute_matched'")
     cfg = train.resolve_config(cfg)
     base = cfg["run"]["id"] or f"study-{datetime.now():%Y%m%d-%H%M%S}"
     cells: list[dict[str, Any]] = []
@@ -80,9 +87,12 @@ def run_study(cfg: dict[str, Any], seeds: list[int], split_dirs: dict[int, str],
         for spec in standalone_archs or []:
             sc = copy.deepcopy(c)
             sc["run"]["id"] = f"{base}-split{ss}-seed{s}-sa-{spec.replace(':', '')}"
+            if variant == "compute_matched":
+                sc["standalone"]["epochs"] = None       # a fixed epoch count would override the matching
             m = train.train_standalone(sc, spec, variant)
             cell["standalone"][spec] = {"run": m["run_dir"], "val_acc": m["best"]["val_acc"],
-                                        "val_f1": m["best"]["val_f1"], "epochs": m["epochs"], "passes": m["passes"]}
+                                        "val_f1": m["best"]["val_f1"], "epochs": m["epochs"], "passes": m["passes"],
+                                        "match": m["passes"].get("match")}
         cells.append(cell)
 
     def agg(getter) -> dict[str, Any]:
@@ -129,6 +139,11 @@ def study_markdown(res: dict[str, Any]) -> str:
     for spec, ms in res["summary"]["standalone"].items():
         for k, s in ms.items():
             lines.append(f"| standalone {spec} ({res['standalone_variant']}) | {k} | {_fmt(s)} |")
+    for spec in res["summary"]["standalone"]:
+        eff = [c["standalone"][spec] for c in res["cells"]]
+        lines.append(f"\nstandalone {spec}: variant {res['standalone_variant']}, match "
+                     f"{eff[0].get('match') or 'n/a'}, epochs per cell {sorted({e['epochs'] for e in eff})}, "
+                     f"passes per cell {sorted({e['passes']['standalone_passes'] for e in eff})}")
     lines += ["", "Per split-seed means (cells sharing a split are not independent):", ""]
     for k, s in res["summary"]["supernet"].items():
         if k.startswith("val_acc"):
@@ -147,7 +162,7 @@ def add_parser(sub) -> None:
     p.add_argument("--split-seeds", type=int, nargs="+", required=True)
     p.add_argument("--data-root", required=True, help="directory holding prepared data as split<k>/ per split seed")
     p.add_argument("--archs", nargs="*", default=[], help="standalone baseline arch specs trained in every cell")
-    p.add_argument("--variant", default="compute_matched", choices=["ce_only", "with_kd", "compute_matched"])
+    p.add_argument("--variant", default="compute_matched", choices=["ce_only", "compute_matched"])
 
 
 def run(args, cfg: dict[str, Any]) -> int:
