@@ -1,6 +1,7 @@
 """Standalone subnet extraction (static shapes, no slicing logic) and ONNX export."""
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import torch
@@ -80,12 +81,21 @@ def count_parameters(module: nn.Module) -> int:
     return sum(p.numel() for p in module.parameters())
 
 
+def _accepts_kwarg(fn, name: str) -> bool:
+    """True if ``fn`` (following ``__wrapped__`` chains) takes ``name`` or **kwargs."""
+    try:
+        params = inspect.signature(fn, follow_wrapped=True).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 def export_onnx(model: StaticSubnet, path, space: SearchSpace, opset: int = 17) -> Path:
     """Export with a fixed sequence length; the batch axis is dynamic."""
     path = Path(path)
     model = model.eval()
     dummy = torch.zeros(1, space.input_len, space.in_channels, device=next(model.parameters()).device)
-    kwargs = {"dynamo": False} if "dynamo" in torch.onnx.export.__code__.co_varnames else {}
+    kwargs = {"dynamo": False} if _accepts_kwarg(torch.onnx.export, "dynamo") else {}
     torch.onnx.export(model, dummy, str(path), opset_version=opset, input_names=["x"], output_names=["logits"],
                       dynamic_axes={"x": {0: "batch"}, "logits": {0: "batch"}}, **kwargs)
     return path
