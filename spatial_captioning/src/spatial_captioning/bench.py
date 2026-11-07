@@ -29,12 +29,14 @@ def _providers(cfg: dict[str, Any]) -> list[str]:
 def resolve_token_ids(cfg: dict[str, Any], model_dir: str | Path) -> tuple[int, int | None]:
     start = get_nested(cfg, "caption.decoder_start_token_id")
     eos = get_nested(cfg, "caption.eos_token_id")
-    if start is None:
+    if start is None or eos is None:
         cfg_path = Path(model_dir) / "config.json"
         raw = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
-        start = raw.get("decoder_start_token_id", (raw.get("decoder") or {}).get("decoder_start_token_id"))
+        dec = raw.get("decoder") or {}
+        if start is None:
+            start = raw.get("decoder_start_token_id", dec.get("decoder_start_token_id"))
         if eos is None:
-            eos = raw.get("eos_token_id", (raw.get("decoder") or {}).get("eos_token_id"))
+            eos = raw.get("eos_token_id", dec.get("eos_token_id"))
     if start is None:
         raise ValueError("decoder_start_token_id unknown: set caption.decoder_start_token_id or provide config.json")
     return int(start), (None if eos is None else int(eos))

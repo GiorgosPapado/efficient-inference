@@ -118,6 +118,16 @@ def test_token_ids_need_config(tmp_path):
         bench.resolve_token_ids(make_cfg(tmp_path, {}), tmp_path)
 
 
+def test_token_ids_partial_yaml_reads_config(tmp_path):
+    import json
+    (tmp_path / "config.json").write_text(json.dumps({"decoder_start_token_id": 7, "eos_token_id": 9}))
+    cfg = make_cfg(tmp_path, {})
+    cfg.setdefault("caption", {})["decoder_start_token_id"] = 3
+    assert bench.resolve_token_ids(cfg, tmp_path) == (3, 9)
+    cfg["caption"] = {"eos_token_id": 4}
+    assert bench.resolve_token_ids(cfg, tmp_path) == (7, 4)
+
+
 def test_vqa_benchmark(tmp_path):
     v = write_vqa(tmp_path / "vqa")
     res = bench.benchmark_vqa(make_cfg(tmp_path, {}, v))
