@@ -106,6 +106,8 @@ def run_study(cfg: dict[str, Any], seeds: list[int], split_dirs: dict[int, str],
     for ss, s in itertools.product(sorted(split_dirs), seeds):
         c = copy.deepcopy(cfg)
         c["seed"], c["data"]["dir"], c["run"]["id"] = int(s), str(split_dirs[ss]), f"{base}-split{ss}-seed{s}"
+        # the supernet must score the standalone archs itself, or the paired delta has no counterpart
+        c["train"]["supernet_eval_archs"] = [str(a) for a in standalone_archs or []]
         sup = train.train_supernet(c)
         cell: dict[str, Any] = {"split_seed": int(ss), "seed": int(s), "supernet_run": sup["run_dir"],
                                 "supernet": {k: sup["best"][k] for k in _metric_keys(sup["best"])},

@@ -105,8 +105,25 @@ def test_cluster_summarise_and_incremental_cells(env):
     assert len(list((tmp / "runs" / "r1-study" / "cells").glob("*.json"))) == 4
     e = res["cells"][0]["standalone"]["min"]
     assert e["epoch_ratio"] == e["epochs"] / e["supernet_epochs"]
-    # no supernet_val_acc_at_archs in the metrics -> delta unavailable, not invented
-    assert res["summary"]["delta_vs_supernet"]["min"]["available"] is False and e["delta_val_acc"] is None
+    # the supernet scored the standalone arch itself, so the paired delta exists for every cell
+    assert e["delta_val_acc"] is not None
+    assert res["summary"]["delta_vs_supernet"]["min"]["n"] == 4
+
+
+def test_delta_unavailable_when_supernet_lacks_arch(env, monkeypatch):
+    """A supernet without the per-arch accuracy must yield 'unavailable', never an invented comparison."""
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])]}
+    orig_sup = train.train_supernet
+
+    def sup(c):
+        m = orig_sup(c)
+        m["supernet_val_acc_at_archs"] = {}
+        return m
+    monkeypatch.setattr(train, "train_supernet", sup)
+    res = study.run_study(cfg, [1], {0: str(_split_dir(tmp, 0))}, ["min"], n_boot=0)
+    assert res["summary"]["delta_vs_supernet"]["min"]["available"] is False
+    assert res["cells"][0]["standalone"]["min"]["delta_val_acc"] is None
     assert "unavailable" in (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
 
 
@@ -132,6 +149,16 @@ def test_paired_delta_and_epoch_ratio_warning(env, monkeypatch):
     assert d["n"] == 2 and c0["delta_val_acc"] == pytest.approx(c0["val_acc"] - 0.25)
     assert any("x the supernet epochs" in w for w in res["warnings"])
     assert "paired delta min" in (tmp / "runs" / "r1-study" / "study_report.md").read_text(encoding="utf-8")
+
+
+def test_study_asks_supernet_to_score_standalone_archs(env):
+    """End to end (no stand-ins): the real supernet metrics must feed the paired delta."""
+    cfg, tmp = env
+    cfg = {**cfg, "stages": [dict(STAGES[0])]}
+    res = study.run_study(cfg, [1], {0: str(_split_dir(tmp, 0))}, ["min"], n_boot=0)
+    cell = res["cells"][0]
+    assert set(cell["supernet_val_acc_at_archs"]) == {"min"}
+    assert "delta_val_acc" in cell["standalone"]["min"]
 
 
 def test_with_kd_rejected_before_training(env, monkeypatch):
