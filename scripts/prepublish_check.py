@@ -22,9 +22,15 @@ EXPECTED = {
     "paths": {
         "tests/test_common.py": "PERSONAL_PATH_NEEDLES is the test's own search terms (verifies scrubbing)",
         "LEGACY_NOTES.md": "documents the scrubbed legacy paths",
-        "seq2seq_translation/notebooks/onnx_optimization_methods.ipynb": "generic /home/user placeholder, not a personal path",
+        "seq2seq_translation/notebooks/onnx_optimization_methods.ipynb": (
+            "generic /home/user placeholder, not a personal path"
+        ),
     },
 }
+# The scanner's own pattern definitions match its patterns in every category.
+_SELF = "scripts/prepublish_check.py"
+for _cat in ("paths", "secrets", "attribution"):
+    EXPECTED.setdefault(_cat, {})[_SELF] = "the scanner's own pattern definitions"
 
 SECRET_PATTERNS = [
     (
