@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 from pathlib import Path
 
@@ -18,7 +19,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-BEST_EPOCH = 80
+
+def _best_epoch(runs: Path) -> int:
+    p = runs / "ofa_train_gpu" / "gpu-main" / "metrics.json"
+    try:
+        return int(json.loads(p.read_text(encoding="utf-8"))["best"]["epoch"])
+    except (OSError, KeyError, ValueError) as e:
+        raise SystemExit(f"cannot read best epoch from {p}: {e!r}")
 
 
 def _read_csv(path: Path) -> list[dict]:
@@ -58,13 +65,14 @@ def latency_figure(runs: Path, out: Path) -> Path:
 
 def accuracy_figure(runs: Path, out: Path) -> Path:
     rows = _read_csv(runs / "ofa_train_gpu" / "gpu-main" / "history.csv")
+    best_epoch = _best_epoch(runs)
     ep = [int(r["epoch"]) for r in rows]
     fig, ax = plt.subplots(figsize=(6.5, 4.2), facecolor="white")
     for col, label, color in (("val_acc_max", "max subnet", "#1f77b4"), ("val_acc_mean", "mean subnet", "#2ca02c"),
                               ("val_acc_min", "min subnet", "#d62728")):
         if col in rows[0]:
             ax.plot(ep, [float(r[col]) for r in rows], label=label, color=color, lw=1.3)
-    ax.axvline(BEST_EPOCH, color="0.3", ls="--", lw=1, label=f"best epoch {BEST_EPOCH} (by mean subnet)")
+    ax.axvline(best_epoch, color="0.3", ls="--", lw=1, label=f"best epoch {best_epoch} (by mean subnet)")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Validation accuracy (fraction, 5 val subjects)")
     ax.set_title("Supernet validation accuracy per epoch (single seed)")
