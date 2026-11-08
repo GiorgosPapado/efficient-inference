@@ -10,8 +10,9 @@ configs in `ofa_transformer/configs/`.
 - **Latency is measured on CPU on purpose.** `build-latency-table` times ONNX Runtime on the CPU provider, with
   fixed thread counts, because the deployment target is CPU inference and it is the reproducible number. The CUDA
   latency column is an optional secondary column (see below), never the search objective.
-- **The full-schedule time is unmeasured.** There is no measured number for the RTX 3060. Measure it with the
-  1-epoch command below and extrapolate yourself. Do not quote an estimate as a result.
+- **Full-schedule time (single measurement).** One run of the full 95-epoch supernet schedule took 1871 s on an
+  RTX 3060 Laptop 6 GB (CUDA venv, torch 2.14.1+cu126), seed 0; thermals reached about 90-95 C. This is one run, not
+  an average. Measure on your own machine with the 1-epoch command below before committing to the full schedule.
 
 ## 1. Install the CUDA build of PyTorch
 
