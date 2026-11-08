@@ -2,6 +2,7 @@
 import csv
 import json
 import random
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -432,9 +433,22 @@ def test_augment_flags_reach_the_loop(env, monkeypatch):
 def test_determinism_with_dataloader_workers(env):
     cfg, tmp = env
     one = {**cfg, "stages": [dict(STAGES[0])]}
-    train.train_supernet(_rid({**one, "num_workers": 0}, "w0"))
-    train.train_supernet(_rid({**one, "num_workers": 2}, "w2a"))
-    train.train_supernet(_rid({**one, "num_workers": 2}, "w2b"))
+    def run(nw, rid):
+        # Windows/CPython flake under heavy CPU load: a spawned DataLoader worker can die in
+        # multiprocessing.Queue.get (WinError 6 on sem.release), which is an OS-level worker crash and
+        # not a training result. Retry only that error, from a clean run dir; the history comparison
+        # below stays exact.
+        for attempt in range(4):
+            shutil.rmtree(tmp / "runs" / rid, ignore_errors=True)
+            try:
+                return train.train_supernet(_rid({**one, "num_workers": nw}, rid))
+            except RuntimeError as e:
+                if "DataLoader worker" not in str(e) or attempt == 3:
+                    raise
+
+    run(0, "w0")
+    run(2, "w2a")
+    run(2, "w2b")
     h = {k: (tmp / "runs" / k / "history.csv").read_text() for k in ("w0", "w2a", "w2b")}
     assert h["w2a"] == h["w2b"] == h["w0"]
 
