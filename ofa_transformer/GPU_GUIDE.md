@@ -138,7 +138,7 @@ ofa-transformer fit-latency-predictor
 ```
 
 (Use the actual run directory; with a single `run.id=main` run it is `runs/ofa_train/main/`.) Latency does not depend
-on trained weights, so `--checkpoint` is optional. Close other heavy programs while this runs; the config reshuffles
+on trained weight values, so `--checkpoint` is optional for the timing itself; the reported table is `runs/ofa_latency_v2`, built with `--checkpoint runs/ofa_train_gpu/gpu-main/supernet_best.pt`. Close other heavy programs while this runs; the config reshuffles
 arch order over `measure.rounds` to reduce drift. Outputs: `runs/ofa_latency/latency_table.{json,csv}`,
 `predictor.json`, `latency_predictor_report.md`.
 
