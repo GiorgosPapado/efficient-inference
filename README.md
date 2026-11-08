@@ -17,6 +17,14 @@ code or weights and makes no claim to match their results. Data: UCI "EMG Data f
 | Evolutionary search | 1770 distinct archs evaluated in about 18 min (GPU); accuracy deliberately not quoted | `runs/ofa_report/REPORT.md` |
 | Standalone vs supernet check | stopped at n=4 archs; rank correlation not interpretable | `runs/ofa_report/REPORT.md` |
 
+![Measured CPU latency vs parameter count](docs/figures/latency_predictor.png)
+
+*Measured ONNX Runtime CPU latency (a proxy, one laptop) of the 150 archs vs parameters; predictions are not plotted, CV metrics only.*
+
+![Supernet validation accuracy per epoch](docs/figures/supernet_val_accuracy.png)
+
+*Validation accuracy per epoch for max/mean/min subnets, single seed, 5 val subjects; best epoch 80 was picked on this split.*
+
 `runs/` is gitignored (raw outputs are not in the repo). Details: [docs/ofa_transformer.md](docs/ofa_transformer.md).
 
 ### Caveats (read before quoting anything above)
