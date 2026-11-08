@@ -363,10 +363,20 @@ the CUDA wheel index matching their driver (`https://download.pytorch.org/whl/cu
 - `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` (baseline in the notebook) and its pruned variant
   `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` (the model actually exported).
 - `facebook/m2m100_418M` (model id used in the M2M100 notebook).
-- Datasets: SQuAD v2 (`squad_v2`).
+- Datasets: SQuAD v2 (`rajpurkar/squad_v2`).
+- `voxreality/rgb_language_cap_onnx` and `voxreality/rgb_language_vqa_onnx` (used by `spatial_captioning`).
 
-TODO(author): confirm the licences and required attribution of these models and the dataset on their Hub pages
-before redistributing any derived weights or ONNX files. This repo contains no model weights.
+Licences, as stated on the Hugging Face pages checked on 2026-11-08:
+
+| Item | Licence | Notes |
+| --- | --- | --- |
+| `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` | not stated on the model card | TODO(author): licence unknown; do not redistribute weights or ONNX files derived from it. |
+| `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | |
+| `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
+| SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
+| `voxreality/rgb_language_cap_onnx`, `voxreality/rgb_language_vqa_onnx` | Apache-2.0 | |
+
+This repo contains no model weights.
 
 ## thermal_detection: thermal person detection, ONNX and INT8
 
@@ -383,4 +393,4 @@ ONNX models, using each model's own preprocessing config. No accuracy claims. Se
 
 ## License
 
-Code: MIT, see [LICENSE](LICENSE) (copyright line has a TODO to confirm the full name).
+Code: MIT, see [LICENSE](LICENSE).
