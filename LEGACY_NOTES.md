@@ -1,8 +1,8 @@
 # Legacy notes
 
 What was dropped or changed when the two earlier sets of notebooks were consolidated into this repo. The notebooks under `*/notebooks/` are kept as
-they were (outputs stripped; source otherwise unchanged except that the personal absolute path prefixes
-`DATA_DIR` and `/home/user` were **scrubbed and replaced by the placeholder `DATA_DIR`** in the committed
+they were (outputs stripped; source otherwise unchanged except that the original machine-specific
+data and home directory paths were **scrubbed and replaced by the placeholder `DATA_DIR`** in the committed
 notebook sources, so those cells no longer point at real locations); the scripts and configs contain only the working
 pipeline. The original outputs are not in the committed notebooks; the cited cells' text outputs are in
 `results/cited_cells_outputs/`.
