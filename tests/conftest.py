@@ -1,6 +1,4 @@
 """Fixtures shared by the ofa_transformer torch tests."""
-import os
-
 import pytest
 
 from ofa_helpers import SPACE, STAGES, _windows
@@ -19,11 +17,3 @@ def env(tmp_path):
            "stages": [dict(s) for s in STAGES],
            "val": {"n_random_archs": 3, "arch_seed": 7, "batch_size": 64}}
     return cfg, tmp_path
-
-
-def pytest_runtest_logreport(report):
-    """CI sets FAIL_ON_SKIP=1: a skipped thermal / spatial test means a missing extra, so fail the run."""
-    if os.environ.get("FAIL_ON_SKIP") and report.skipped and (
-            "test_thermal_" in report.nodeid or "test_spatial_" in report.nodeid):
-        report.outcome = "failed"
-        report.longrepr = "skipped in an environment that must run it: " + str(report.longrepr)

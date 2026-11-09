@@ -45,7 +45,7 @@ def set_seed(seed: int) -> None:
     try:
         import numpy as np
 
-        np.random.seed(seed)
+        np.random.seed(seed % (2**32))  # numpy accepts 32-bit seeds only
     except ImportError:  # pragma: no cover
         pass
     try:

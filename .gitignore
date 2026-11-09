@@ -14,7 +14,7 @@ models/
 *.onnx
 *.onnx_data
 runs/
-seq2seq_translation/assets/tokenizer/
+archive/seq2seq_translation/assets/tokenizer/
 *.ort
 *.safetensors
 *.bin

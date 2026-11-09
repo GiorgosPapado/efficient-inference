@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import platform
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -31,3 +33,16 @@ def write_results(out_dir: str | Path, name: str, payload: dict[str, Any], markd
     jpath.write_text(json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     mpath.write_text(markdown.rstrip() + "\n", encoding="utf-8")
     return jpath, mpath
+
+
+def hardware_string() -> str:
+    """One-line description of the machine: CPU, logical cores, CUDA device if torch sees one, OS."""
+    parts = [platform.processor() or platform.machine(), f"{os.cpu_count()} logical cores"]
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            parts.append(torch.cuda.get_device_name(0))
+    except ImportError:
+        pass
+    return "; ".join(parts) + f"; {platform.system()} {platform.release()}"

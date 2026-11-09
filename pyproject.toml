@@ -5,11 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "efficient-inference"
 version = "0.1.0"
-description = "Efficient inference experiments: ONNX Runtime BERT QA and M2M100 translation, elastic transformer supernet (OFA style)"
+description = "Latency-aware subnet search for sEMG gesture recognition: elastic transformer supernet (OFA style); earlier ONNX Runtime experiments in archive/"
 requires-python = ">=3.10"
 dependencies = ["numpy", "pyyaml"]
 
 [project.optional-dependencies]
+# Extras `ml`, `gpu`, `thermal`, `spatial` serve the archived ONNX Runtime experiments under archive/.
+# The headline project (ofa_transformer) uses `ofa` / `ofa-cuda-latency`.
 # ml (CPU) and gpu are MUTUALLY EXCLUSIVE: both pull a different onnxruntime wheel (onnxruntime vs onnxruntime-gpu).
 # Install exactly one. Bounds match requirements.txt.
 ml = [
@@ -41,19 +43,19 @@ thermal-detection = "thermal_detection.cli:main"
 spatial-captioning = "spatial_captioning.cli:main"
 
 [tool.setuptools]
-package-dir = { ort_common = "common/src/ort_common", bert_qa = "bert_qa/src/bert_qa", seq2seq_translation = "seq2seq_translation/src/seq2seq_translation", ofa_transformer = "ofa_transformer/src/ofa_transformer", thermal_detection = "thermal_detection/src/thermal_detection", spatial_captioning = "spatial_captioning/src/spatial_captioning" }
+package-dir = { ort_common = "common/src/ort_common", bert_qa = "archive/bert_qa/src/bert_qa", seq2seq_translation = "archive/seq2seq_translation/src/seq2seq_translation", ofa_transformer = "ofa_transformer/src/ofa_transformer", thermal_detection = "archive/thermal_detection/src/thermal_detection", spatial_captioning = "archive/spatial_captioning/src/spatial_captioning" }
 packages = ["ort_common", "bert_qa", "seq2seq_translation", "ofa_transformer", "thermal_detection", "spatial_captioning"]
 
 [tool.setuptools.package-data]
 ofa_transformer = ["configs/*.yaml"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src", "spatial_captioning/src"]
+testpaths = ["tests", "archive/tests"]
+pythonpath = ["common/src", "archive/bert_qa/src", "archive/seq2seq_translation/src", "ofa_transformer/src", "archive/thermal_detection/src", "archive/spatial_captioning/src"]
 
 [tool.ruff]
 line-length = 120
-src = ["common/src", "bert_qa/src", "seq2seq_translation/src", "ofa_transformer/src", "thermal_detection/src", "spatial_captioning/src", "tests"]
+src = ["common/src", "archive/bert_qa/src", "archive/seq2seq_translation/src", "ofa_transformer/src", "archive/thermal_detection/src", "archive/spatial_captioning/src", "tests", "archive/tests"]
 extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]

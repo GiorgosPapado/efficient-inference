@@ -1,0 +1,86 @@
+seed: 0
+device: cuda
+device_strict: true
+num_workers: 0
+batch_size: 128
+grad_clip: 1.0
+weight_decay: 0.01
+data:
+  dir: runs/ofa_data_sv
+search_space: ofa_transformer/configs/search_space.yaml
+run:
+  out_dir: runs/ofa_train_gpu
+  id: gpu-main
+amp:
+  enabled: true
+  dtype: bf16
+stages:
+- elastic: []
+  epochs: 30
+  lr: 0.001
+  name: max_only
+  warmup_epochs: 2
+- elastic:
+  - depth
+  epochs: 15
+  lr: 0.0005
+  name: depth
+  warmup_epochs: 1
+- elastic:
+  - depth
+  - ffn
+  epochs: 15
+  lr: 0.0005
+  name: ffn
+  warmup_epochs: 1
+- elastic:
+  - depth
+  - ffn
+  - heads
+  epochs: 15
+  lr: 0.0005
+  name: heads
+  warmup_epochs: 1
+- elastic:
+  - depth
+  - ffn
+  - heads
+  - d_model
+  epochs: 20
+  lr: 0.0005
+  name: d_model
+  warmup_epochs: 1
+reorder:
+  enabled: true
+  use_activations: true
+  n_windows: 256
+sandwich:
+  k_random: 2
+kd:
+  alpha: 0.5
+  temperature: 4.0
+  apply_to_max: false
+augment:
+  noise_std: 0.05
+  amp_scale: 0.1
+  max_shift: 4
+  gain_jitter: 0.0
+  channel_rotation: 0
+val:
+  n_random_archs: 8
+  arch_seed: 1234
+  batch_size: 512
+  bootstrap: 1000
+standalone:
+  epochs: null
+  lr: null
+  warmup_epochs: null
+  variant: ce_only
+  teacher: null
+  init: supernet_slice
+  match: passes
+train:
+  supernet_eval_archs: []
+test:
+  ledger: runs/test_ledger.jsonl
+  max_archs: 5

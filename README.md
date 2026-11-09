@@ -1,6 +1,8 @@
-# efficient-inference
+# efficient-inference: latency-aware subnet search for sEMG gesture recognition
 
-Experiments in efficient transformer inference: an elastic-transformer supernet with latency-aware search, plus earlier ONNX Runtime optimisation work.
+A Once-for-All style elastic-transformer supernet for sEMG gesture recognition, with measured ONNX Runtime CPU latency,
+a latency predictor and an evolutionary subnet search. Earlier ONNX Runtime experiments (BERT QA, M2M100, thermal
+detection, spatial captioning) are kept under [`archive/`](archive/README.md).
 
 ## Headline: a Once-for-All style supernet for sEMG gesture recognition
 
@@ -11,11 +13,11 @@ code or weights and makes no claim to match their results. Data: UCI "EMG Data f
 
 | What | Result | Source |
 | --- | --- | --- |
-| Latency table | 150 archs, 0.330-2.573 ms (ONNX Runtime 1.31.1, CPU i5-11400H, batch 1) | `runs/ofa_latency_v2/latency_predictor_report.md` |
+| Latency table | 150 archs, 0.330-2.573 ms (ONNX Runtime 1.31.1, CPU i5-11400H, batch 1) | [`results/ofa/latency/latency_predictor_report.md`](results/ofa/latency/latency_predictor_report.md) |
 | Latency predictor (5-fold CV) | ridge on log-latency: MAPE 3.9%, Spearman 0.994 (median per-arch measurement noise 13.3%, max 39.1%); linear-in-params 17.1%, linear-in-MACs 15.1% (5-fold CV over the 150 archs, same table; random-arch CV, not held-out hardware) | same report |
-| Supernet, best epoch 80 of 95 (epoch chosen by mean-subnet val accuracy) | select_val accuracy 0.8166 (max arch) / 0.8122 (min arch, 58,118 params); final epoch 95: 0.790 (max) / 0.796 (min) | `runs/ofa_train_gpu/gpu-main/metrics.json` |
-| Evolutionary search (search_val = 4 subjects) | 1770 distinct archs evaluated in about 18 min (GPU); accuracy deliberately not quoted | `runs/ofa_report/REPORT.md` |
-| Standalone vs supernet check | stopped at n=4 archs, tau 0.0, bootstrap CI [-1,1]; computed with a scratch script not in the repo; rank correlation not interpretable | `runs/ofa_report/REPORT.md` |
+| Supernet, best epoch 80 of 95 (epoch chosen by mean-subnet val accuracy) | select_val accuracy 0.8166 (max arch) / 0.8122 (min arch, 58,118 params); final epoch 95: 0.790 (max) / 0.796 (min) | [`results/ofa/train/metrics.json`](results/ofa/train/metrics.json) |
+| Evolutionary search (search_val = 4 subjects) | 1770 distinct archs evaluated in about 18 min (GPU); accuracy deliberately not quoted | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
+| Standalone vs supernet check | stopped at n=4 archs, tau 0.0, bootstrap CI [-1,1]; computed with a scratch script not in the repo; rank correlation not interpretable | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
 
 ![Measured CPU latency vs parameter count](docs/figures/latency_predictor.png)
 
@@ -25,7 +27,7 @@ code or weights and makes no claim to match their results. Data: UCI "EMG Data f
 
 *Validation accuracy per epoch for max/mean/min subnets, single seed, 5 val subjects; best epoch 80 was picked on this split; y-axis autoscaled.*
 
-`runs/` is gitignored (raw outputs are not in the repo). Details: [docs/ofa_transformer.md](docs/ofa_transformer.md).
+Small evidence files are committed under [`results/ofa/`](results/ofa/); `runs/` is gitignored (raw outputs, checkpoints and ONNX files are not in the repo). Details: [docs/ofa_transformer.md](docs/ofa_transformer.md).
 
 ### Caveats (read before quoting anything above)
 
@@ -37,16 +39,30 @@ code or weights and makes no claim to match their results. Data: UCI "EMG Data f
 - The **test split has never been evaluated**; no result here is final.
 - Latency was measured on ONNX exports of sub-networks of the trained `supernet_best.pt` (latency does not depend on weight values); 150 archs from one table.
 
-## Sub-projects
+## Demo
+
+```
+pip install -e ".[ofa]"
+make demo        # http://127.0.0.1:8000
+```
+
+[`ofa_transformer/demo/`](ofa_transformer/demo/) is a stdlib HTTP server with one page: pick a latency budget (ms) and it shows the
+candidate from [`results/ofa/report/candidates.json`](results/ofa/report/candidates.json) with the most parameters whose
+*predicted* latency (committed predictor) fits, with its parameter count and, where the arch is in the 150-arch table,
+the measured latency. It runs the ONNX sub-network only if a matching `.onnx` file exists locally (`--onnx-dir`; ONNX files
+are gitignored and none are shipped), otherwise it says that only metadata is shown. It never shows accuracy, and the
+caveats above are displayed in the page. Candidates are ordered by parameter count, not accuracy.
+
+Design rationale, costs and limits: [docs/DECISIONS.md](docs/DECISIONS.md). Model card: [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+`make smoke` runs the whole pipeline (train, ONNX export, latency, predictor, search) on tiny synthetic data in about a minute on CPU.
+A CPU `Dockerfile` and a ruff `.pre-commit-config.yaml` are provided.
+
+## Project layout
 
 - [`ofa_transformer/`](docs/ofa_transformer.md) - elastic transformer supernet, latency table and predictor, evolutionary search, guarded test ledger (see above).
-- [`bert_qa/`](docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: BERT-large SQuAD v2 export, optimisation, fp16 (the int8 path is new and has not been run), latency. Only 2023 anecdotal notebook numbers exist (one un-seeded run, hardware not recorded).
-- [`seq2seq_translation/`](docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: M2M100 (418M) encoder / decoder export and combined session. Two single un-warmed timings, anecdotal.
-- [`thermal_detection/`](thermal_detection/README.md) - thermal person detection (SSDLite), ONNX export, INT8 and fp16, AP and latency comparison; dataset not stored here.
-- [`spatial_captioning/`](spatial_captioning/README.md) - **toy** latency / output-agreement benchmarks for the author's voxreality ONNX captioning and VQA models; quality is unevaluated.
-
-The original notebooks (outputs stripped) are under `*/notebooks/`; what was dropped is in [LEGACY_NOTES.md](LEGACY_NOTES.md).
-Notebook-derived results with all their caveats: [docs/bert_seq2seq_results.md](docs/bert_seq2seq_results.md).
+- [`common/`](common/src/ort_common) - shared helpers (config, latency statistics, providers, reporting) used by `ofa_transformer`.
+- [`results/ofa/`](results/ofa/) - committed evidence files cited above.
+- [`archive/`](archive/README.md) - earlier experiments, see the bottom of this file.
 
 ## Quick start
 
@@ -58,7 +74,7 @@ make lint && make test           # no model downloads needed
 
 Training, evaluation, latency and search commands: [docs/ofa_transformer.md](docs/ofa_transformer.md). GPU notes:
 [ofa_transformer/GPU_GUIDE.md](ofa_transformer/GPU_GUIDE.md). ONNX pipelines for BERT QA and M2M100: see the
-Reproduce section in [docs/bert_seq2seq_results.md](docs/bert_seq2seq_results.md).
+Reproduce section in [archive/docs/bert_seq2seq_results.md](archive/docs/bert_seq2seq_results.md).
 
 ## Status, CI and tests
 
@@ -90,3 +106,15 @@ UCI EMG Data for Gestures: CC BY 4.0 (Lobov et al., Sensors 18(4):1122, 2018, do
 ## License
 
 Code: MIT, see [LICENSE](LICENSE).
+
+## Archive: earlier ONNX Runtime experiments
+
+Moved to [`archive/`](archive/README.md) (still installable and tested; see that file). Their caveats are unchanged:
+
+- [`archive/bert_qa/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: BERT-large SQuAD v2 export, optimisation, fp16 (the int8 path is new and has not been run), latency. Only 2023 anecdotal notebook numbers exist (one un-seeded run, hardware not recorded).
+- [`archive/seq2seq_translation/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: M2M100 (418M) encoder / decoder export and combined session. Two single un-warmed timings, anecdotal.
+- [`archive/thermal_detection/`](archive/thermal_detection/README.md) - thermal person detection (SSDLite), ONNX export, INT8 and fp16, AP and latency comparison; dataset not stored here.
+- [`archive/spatial_captioning/`](archive/spatial_captioning/README.md) - **toy** latency / output-agreement benchmarks for the author's voxreality ONNX captioning and VQA models; quality is unevaluated.
+
+The original notebooks (outputs stripped) are under `archive/*/notebooks/`; what was dropped is in [archive/LEGACY_NOTES.md](archive/LEGACY_NOTES.md).
+Notebook-derived results with all their caveats: [archive/docs/bert_seq2seq_results.md](archive/docs/bert_seq2seq_results.md).

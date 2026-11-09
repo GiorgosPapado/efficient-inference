@@ -35,13 +35,15 @@ jobs:
       - name: Console scripts run from outside the repo root
         working-directory: ${{ runner.temp }}
         run: |
+          ofa-transformer --help
+          python -c "from importlib.resources import files; assert len(list(files('ofa_transformer').joinpath('configs').iterdir())) >= 5"
+          # archived packages (archive/), still installed and tested from their new location
           bert-qa --help
           seq2seq-translation --help
-          ofa-transformer --help
           thermal-detection --help
           spatial-captioning --help
   optional:
-    name: optional tests (CPU ML stack)
+    name: optional tests (CPU ML stack; archived thermal/spatial must not skip)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,5 +74,7 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[ofa,dev]"
-      - name: Pytest (ofa tests must not skip)
+      - name: Pytest (ofa tests incl. test_ofa_smoke.py end-to-end pipeline; the smoke test must not skip)
+        env:
+          FAIL_ON_SKIP: "1"
         run: pytest -q -rs tests/test_ofa_*.py

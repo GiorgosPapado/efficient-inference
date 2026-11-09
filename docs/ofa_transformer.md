@@ -166,7 +166,7 @@ ofa-transformer fit-latency-predictor  --config ofa_transformer/configs/latency.
   inter-op 1; the table records the CPU model, thread count, onnxruntime version and session providers. A CUDA column
   is added only if `CUDAExecutionProvider` exists (skipped with a note otherwise). Also stored per arch: exact
   parameter count, ONNX bytes and analytic MACs/FLOPs (`latency.count_macs`: conv stem, q/k/v/out, QK^T and AV, FFN,
-  classifier; norms/softmax/GELU not counted). Outputs: `runs/ofa_latency/latency_table.{json,csv}` by default; the reported table is `runs/ofa_latency_v2`, built with `--checkpoint runs/ofa_train_gpu/gpu-main/supernet_best.pt`.
+  classifier; norms/softmax/GELU not counted). Outputs: `runs/ofa_latency/latency_table.{json,csv}` by default; the reported table is committed as `results/ofa/latency/` (originally `runs/ofa_latency_v2`), built with `--checkpoint runs/ofa_train_gpu/gpu-main/supernet_best.pt`.
 - **Predictor**: ridge on engineered features (depth, d_model, mean heads/ffn from `SearchSpace.encode`, log params,
   log MACs, products) predicting log-latency; K-fold cross-validated against params-only and MACs-only linear fits
   (and gradient boosting for comparison). Reports MAE, MAPE, Spearman and within-10%
@@ -190,4 +190,4 @@ as the oracle (`ofa_transformer.search_adapter.build_accuracy_fn`). The select `
 subjects or normaliser do not match the prepared data, and never reads the test split. Requires `prepare-data` with
 `split.search_val_subjects > 0` before training. Output: `runs/ofa_search/{search_result.json,frontier.md,history.csv}`.
 Search winners are optimistically biased (winner's curse): retrain them standalone and compare ranks before
-reporting anything (a search has been run, see `runs/ofa_report/REPORT.md`, gitignored runs; its search_val accuracies are winner's-curse inflated and are not reported as results). Details: [ofa_transformer/SEARCH.md](../ofa_transformer/SEARCH.md).
+reporting anything (a search has been run, see [`results/ofa/report/REPORT.md`](../results/ofa/report/REPORT.md); its search_val accuracies are winner's-curse inflated and are not reported as results). Details: [ofa_transformer/SEARCH.md](../ofa_transformer/SEARCH.md).

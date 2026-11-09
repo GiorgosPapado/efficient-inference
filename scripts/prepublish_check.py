@@ -21,8 +21,8 @@ MAX_BLOB = 5 * 1024 * 1024
 EXPECTED = {
     "paths": {
         "tests/test_common.py": "PERSONAL_PATH_NEEDLES is the test's own search terms (verifies scrubbing)",
-        "LEGACY_NOTES.md": "documents the scrubbed legacy paths",
-        "seq2seq_translation/notebooks/onnx_optimization_methods.ipynb": (
+        "archive/LEGACY_NOTES.md": "documents the scrubbed legacy paths",
+        "archive/seq2seq_translation/notebooks/onnx_optimization_methods.ipynb": (
             "generic /home/user placeholder, not a personal path"
         ),
     },

@@ -8,11 +8,8 @@ trained on; ``evaluate`` refuses data that does not match and scores a checkpoin
 from __future__ import annotations
 
 import copy
-import csv
-import functools
 import json
 import math
-import platform
 import random
 import time
 import warnings
@@ -27,177 +24,50 @@ import torch
 import torch.nn.functional as F
 import yaml
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
 
 from . import data, provenance
+from .archs import parse_arch, sample_arch, sample_sandwich  # noqa: F401  (re-exported)
+from .budget import sandwich_size, standalone_epochs, supernet_train_macs  # noqa: F401  (re-exported)
 from .checkpoint import dumps, load_checkpoint, save_checkpoint, state_sha256
+from .checkpointing import check_resume as _check_resume
+from .checkpointing import loader_state as _loader_state
+from .checkpointing import make_teacher as _make_teacher
+from .checkpointing import py_state as _py_state
+from .checkpointing import run_dir as _run_dir
+from .checkpointing import set_py_state as _set_py_state
+from .checkpointing import write_history as _write_history
+from .config import (  # noqa: F401  (re-exported)
+    DEFAULTS,
+    EPOCH_RATIO_WARN,
+    MATCH_MODES,
+    UNLOCK_ORDER,
+    VARIANTS,
+    _merge,
+    load_space,
+    resolve_config,
+)
 from .elastic import ArchConfig, SearchSpace
+from .evaluation import (  # noqa: F401  (re-exported)
+    fixed_eval_archs,
+    predict,
+    score,
+    summarise_val,
+    val_confidence_intervals,
+    val_predictions,
+    validate_supernet,
+)
 from .export import StaticSubnet, count_parameters, extract_subnet
+from .loaders import (  # noqa: F401  (re-exported)
+    class_support,
+    load_data,
+    load_search_val,
+    make_train_loader,
+)
 from .metrics import bootstrap_subject_ci, classification_metrics, per_subject_accuracy
 from .reorder import reorder_by_importance
+from .reports import SPLIT_USAGE, WINNERS_CURSE, results_markdown, run_report_markdown  # noqa: F401
+from .runtime import env_info, pick_device, seed_everything  # noqa: F401  (re-exported)
 from .supernet import ElasticSupernet
-
-UNLOCK_ORDER = ("depth", "ffn", "heads", "d_model")
-VARIANTS = ("ce_only", "with_kd", "compute_matched")
-MATCH_MODES = ("passes", "flops")
-EPOCH_RATIO_WARN = 5.0
-
-# Stated verbatim in every generated report. `val` is the SELECT split (checkpoint choice); `search_val` is the
-# SEARCH split (architecture search); `test` is touched once by `evaluate`.
-SPLIT_USAGE = ("Split usage: `val` (select_val) picks the checkpoint/epoch during training; `search_val` is only for "
-               "the architecture search (never for checkpoint selection); `test` is scored once per checkpoint by "
-               "`evaluate`.")
-WINNERS_CURSE = ("Winner's curse: any number on a split that was used to pick the winner (best epoch on select_val, "
-                 "top architecture on search_val) is optimistically biased. Report only numbers on a split that did "
-                 "not take part in the selection (test, scored once), and confirm searched architectures by "
-                 "standalone retraining.")
-
-DEFAULTS: dict[str, Any] = {
-    "seed": 0, "device": "auto", "device_strict": False, "num_workers": 0, "batch_size": 128,
-    "grad_clip": 1.0, "weight_decay": 0.01,
-    "data": {"dir": "runs/ofa_data"},
-    "search_space": "ofa_transformer/configs/search_space.yaml",
-    "run": {"out_dir": "runs/ofa_train", "id": None},
-    "amp": {"enabled": True, "dtype": "bf16"},
-    "stages": [{"name": "max_only", "epochs": 1, "lr": 1e-3, "warmup_epochs": 0, "elastic": []}],
-    "reorder": {"enabled": True, "use_activations": True, "n_windows": 256},
-    "sandwich": {"k_random": 2},
-    "kd": {"alpha": 0.5, "temperature": 4.0, "apply_to_max": False},
-    "augment": {"noise_std": 0.05, "amp_scale": 0.1, "max_shift": 4, "gain_jitter": 0.0, "channel_rotation": 0},
-    "val": {"n_random_archs": 8, "arch_seed": 1234, "batch_size": 512, "bootstrap": 1000},
-    "standalone": {"epochs": None, "lr": None, "warmup_epochs": None, "variant": "ce_only", "teacher": None,
-                   "init": "supernet_slice", "match": "passes"},
-    "train": {"supernet_eval_archs": []},
-    "test": {"ledger": "runs/test_ledger.jsonl", "max_archs": 5},
-}
-
-
-# --------------------------------------------------------------------------------------------------- config
-def _merge(base: dict, over: dict) -> dict:
-    out = copy.deepcopy(base)
-    for k, v in over.items():
-        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
-    return out
-
-
-def resolve_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    cfg = _merge(DEFAULTS, cfg)
-    stages = cfg["stages"]
-    if not stages:
-        raise ValueError("stages must not be empty")
-    for i, st in enumerate(stages):
-        st.setdefault("name", f"stage{i}")
-        st.setdefault("elastic", [])
-        st.setdefault("warmup_epochs", 0)
-        unknown = set(st["elastic"]) - set(UNLOCK_ORDER)
-        if unknown:
-            raise ValueError(f"stage {i}: unknown elastic dims {sorted(unknown)}; choose from {UNLOCK_ORDER}")
-        if int(st["epochs"]) < 1:
-            raise ValueError(f"stage {i}: epochs must be >= 1")
-    if stages[0]["elastic"]:
-        raise ValueError("stage 0 must have elastic: [] (it trains the max net that becomes the KD teacher)")
-    if cfg["amp"]["dtype"] not in ("bf16", "fp16"):
-        raise ValueError("amp.dtype must be bf16 or fp16")
-    if cfg["device"] not in ("auto", "cpu", "cuda"):
-        raise ValueError("device must be auto, cpu or cuda")
-    if not isinstance(cfg["device_strict"], bool):
-        raise ValueError("device_strict must be true or false")
-    if not isinstance(cfg["train"]["supernet_eval_archs"], list):
-        raise ValueError("train.supernet_eval_archs must be a list of arch specs")
-    if cfg["standalone"]["variant"] not in VARIANTS:
-        raise ValueError(f"standalone.variant must be one of {VARIANTS}")
-    if cfg["standalone"]["match"] not in MATCH_MODES:
-        raise ValueError(f"standalone.match must be one of {MATCH_MODES}")
-    if cfg["standalone"]["init"] not in ("supernet_slice", "default"):
-        raise ValueError("standalone.init must be supernet_slice or default")
-    if int(cfg["test"]["max_archs"]) < 1:
-        raise ValueError("test.max_archs must be >= 1")
-    if int(cfg["augment"]["channel_rotation"]) < 0 or int(cfg["augment"]["max_shift"]) < 0:
-        raise ValueError("augment.channel_rotation and augment.max_shift must be >= 0")
-    return cfg
-
-
-def load_space(cfg: dict[str, Any]) -> SearchSpace:
-    ss = cfg["search_space"]
-    return SearchSpace(**ss) if isinstance(ss, dict) else SearchSpace.from_yaml(ss)
-
-
-def pick_device(name: str, strict: bool = False) -> torch.device:
-    """Resolve the device. Default (``strict=False``): ``cuda`` without CUDA warns and falls back to CPU.
-    With ``strict=True`` (config ``device_strict: true``) that case raises RuntimeError instead, so a GPU run can
-    never silently become a (much slower, differently-AMP'd) CPU run."""
-    if name == "cpu":
-        return torch.device("cpu")
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if name == "cuda" and strict:
-        raise RuntimeError("device=cuda requested with device_strict=true but CUDA is unavailable")
-    if name == "cuda":
-        warnings.warn("device=cuda requested but CUDA is unavailable; falling back to CPU", stacklevel=2)
-    return torch.device("cpu")
-
-
-def seed_everything(seed: int) -> None:
-    """Global python/numpy/torch seeding (the training loop also uses its own explicit generators)."""
-    random.seed(seed)
-    np.random.seed(seed % (2 ** 32))
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-
-
-def env_info(device: torch.device) -> dict[str, Any]:
-    info = {"torch": torch.__version__, "numpy": np.__version__, "python": platform.python_version(),
-            "platform": platform.platform(), "device": str(device)}
-    if device.type == "cuda":
-        info["cuda_device"] = torch.cuda.get_device_name(device)
-        info["cuda"] = torch.version.cuda
-    return info
-
-
-# --------------------------------------------------------------------------------------------------- archs
-def sample_arch(space: SearchSpace, unlocked, rng: random.Random, mode: str = "random") -> ArchConfig:
-    """Arch whose locked dims are at their max; unlocked dims are random or (mode='min') at their min."""
-    def pick(name: str, choices: tuple[int, ...]) -> int:
-        if name not in unlocked:
-            return max(choices)
-        return min(choices) if mode == "min" else rng.choice(choices)
-
-    depth = pick("depth", space.depth_choices)
-    d_model = pick("d_model", space.d_model_choices)
-    heads = tuple(pick("heads", space.heads_choices) for _ in range(depth))
-    ffn = tuple(pick("ffn", space.ffn_choices) for _ in range(depth))
-    return ArchConfig(depth, d_model, heads, ffn)
-
-
-def sample_sandwich(space: SearchSpace, unlocked, rng: random.Random, k_random: int) -> list[ArchConfig]:
-    """[max, min of the unlocked space, k random]; just [max] when nothing is unlocked."""
-    archs = [space.max_arch()]
-    if unlocked:
-        archs.append(sample_arch(space, unlocked, rng, "min"))
-        archs += [sample_arch(space, unlocked, rng) for _ in range(k_random)]
-    return archs
-
-
-def parse_arch(spec: str, space: SearchSpace) -> ArchConfig:
-    """'min' | 'max' | 'random:SEED' | path to a json/yaml file holding {depth, d_model, heads, ffn}."""
-    if spec == "min":
-        return space.min_arch()
-    if spec == "max":
-        return space.max_arch()
-    if spec.startswith("random:"):
-        return space.random_arch(int(spec.split(":", 1)[1]))
-    p = Path(spec)
-    if not p.is_file():
-        raise ValueError(f"arch must be min|max|random:SEED or an existing json/yaml file, got {spec!r}")
-    arch = ArchConfig.from_dict(yaml.safe_load(p.read_text(encoding="utf-8")))
-    space.validate(arch)
-    return arch
-
-
-def sandwich_size(stage: dict[str, Any], k_random: int) -> int:
-    """Number of forward/backward passes per optimiser step in a stage (max only, or max + min + k random)."""
-    return 1 + (1 + k_random if stage["elastic"] else 0)
 
 
 # --------------------------------------------------------------------------------------------------- loss, aug
@@ -257,131 +127,6 @@ def param_groups(model: nn.Module, weight_decay: float) -> list[dict[str, Any]]:
     return groups
 
 
-# --------------------------------------------------------------------------------------------------- data
-class _Tensors(Dataset):
-    def __init__(self, ds: data.WindowDataset):
-        self.X, self.y = torch.from_numpy(ds.X), torch.from_numpy(ds.y)
-
-    def __len__(self):
-        return len(self.y)
-
-    def __getitem__(self, i):
-        return self.X[i], self.y[i]
-
-
-def _seed_worker(seed: int, worker_id: int) -> None:
-    s = seed + worker_id
-    np.random.seed(s)
-    random.seed(s)
-    torch.manual_seed(s)
-
-
-def _worker_init(seed: int) -> Callable[[int], None]:
-    return functools.partial(_seed_worker, seed)   # picklable (Windows workers are spawned)
-
-
-def make_train_loader(ds: data.WindowDataset, cfg: dict[str, Any]) -> DataLoader:
-    seed, nw = int(cfg["seed"]), int(cfg["num_workers"])
-    return DataLoader(_Tensors(ds), batch_size=int(cfg["batch_size"]), shuffle=True, drop_last=True,
-                      num_workers=nw, generator=torch.Generator().manual_seed(seed + 2),
-                      worker_init_fn=_worker_init(seed + 100) if nw else None, persistent_workers=nw > 0)
-
-
-def load_data(cfg: dict[str, Any]) -> tuple[data.WindowDataset, data.WindowDataset, dict[str, Any]]:
-    """Train + (select) val windows and the data identity. Asserts the subject sets are disjoint. Never opens test."""
-    d = Path(cfg["data"]["dir"])
-    ident = provenance.training_identity(d, ("train", "val"))
-    train_ds, val_ds = data.load_npz(d / "windows_train.npz"), data.load_npz(d / "windows_val.npz")
-    for name, ds in (("train", train_ds), ("val", val_ds)):
-        if ds.subject is None:
-            raise provenance.DataMismatchError(f"windows_{name}.npz has no subject array")
-    if set(np.unique(train_ds.subject).tolist()) & set(np.unique(val_ds.subject).tolist()):
-        raise provenance.DataMismatchError("train and val subject sets are not disjoint")
-    return train_ds, val_ds, ident
-
-
-def load_search_val(cfg: dict[str, Any]) -> data.WindowDataset:
-    """The optional ``search_val`` split (for the architecture search; never for checkpoint selection)."""
-    p = Path(cfg["data"]["dir"]) / "windows_search_val.npz"
-    if not p.is_file():
-        raise FileNotFoundError(f"{p} not found: set split.search_val_subjects > 0 in the data config and re-run "
-                                "prepare-data")
-    return data.load_npz(p)
-
-
-def class_support(ds: data.WindowDataset, n_classes: int) -> list[int]:
-    return data.class_counts(ds, n_classes)
-
-
-# --------------------------------------------------------------------------------------------------- metrics
-@torch.no_grad()
-def predict(model: nn.Module, ds: data.WindowDataset, arch: ArchConfig | None, device: torch.device,
-            batch_size: int = 512) -> np.ndarray:
-    was = model.training
-    model.eval()
-    out = []
-    X = torch.from_numpy(ds.X)
-    for i in range(0, len(X), batch_size):
-        xb = X[i:i + batch_size].to(device)
-        logits = model(xb, arch) if arch is not None else model(xb)
-        out.append(logits.argmax(-1).cpu())
-    model.train(was)
-    return torch.cat(out).numpy()
-
-
-def score(model: nn.Module, ds: data.WindowDataset, arch: ArchConfig | None, device: torch.device,
-          n_classes: int, batch_size: int = 512) -> dict[str, Any]:
-    return classification_metrics(ds.y, predict(model, ds, arch, device, batch_size), n_classes)
-
-
-def fixed_eval_archs(space: SearchSpace, n: int, seed: int) -> list[ArchConfig]:
-    return [space.random_arch(random.Random(seed * 1000 + i)) for i in range(n)]
-
-
-def val_predictions(net: ElasticSupernet, val: data.WindowDataset, archs: list[ArchConfig], device: torch.device,
-                    bs: int) -> dict[str, Any]:
-    sp = net.space
-    return {"max": predict(net, val, sp.max_arch(), device, bs), "min": predict(net, val, sp.min_arch(), device, bs),
-            "random": [predict(net, val, a, device, bs) for a in archs]}
-
-
-def summarise_val(val: data.WindowDataset, preds: dict[str, Any], n_classes: int) -> dict[str, Any]:
-    """Row of validation numbers: accuracy / macro-F1 of the max, min and mean-of-random archs, plus per-subject
-    accuracy (dict subject -> accuracy; the mean entry averages the random archs per subject)."""
-    mx = classification_metrics(val.y, preds["max"], n_classes)
-    mn = classification_metrics(val.y, preds["min"], n_classes)
-    rnd = [classification_metrics(val.y, p, n_classes) for p in preds["random"]]
-    row = {"val_acc_max": mx["accuracy"], "val_f1_max": mx["macro_f1"],
-           "val_acc_min": mn["accuracy"], "val_f1_min": mn["macro_f1"],
-           "val_acc_mean": float(np.mean([r["accuracy"] for r in rnd])) if rnd else float("nan"),
-           "val_f1_mean": float(np.mean([r["macro_f1"] for r in rnd])) if rnd else float("nan")}
-    sm = per_subject_accuracy(val.y, preds["max"], val.subject)
-    row["val_subj_acc_max"] = sm
-    row["val_subj_acc_min"] = per_subject_accuracy(val.y, preds["min"], val.subject)
-    per = [per_subject_accuracy(val.y, p, val.subject) for p in preds["random"]]
-    row["val_subj_acc_mean"] = {s: float(np.mean([d[s] for d in per])) for s in sm} if per else {}
-    return row
-
-
-def validate_supernet(net: ElasticSupernet, val: data.WindowDataset, archs: list[ArchConfig],
-                      device: torch.device, bs: int) -> dict[str, Any]:
-    return summarise_val(val, val_predictions(net, val, archs, device, bs), net.space.num_classes)
-
-
-def val_confidence_intervals(preds: dict[str, Any], val: data.WindowDataset, n_classes: int, n_boot: int,
-                             seed: int) -> dict[str, Any]:
-    """Subject-level bootstrap CIs of the max / min / mean-of-random numbers (empty when disabled)."""
-    if n_boot <= 0 or val.subject is None:
-        return {}
-    out = {"max": bootstrap_subject_ci(val.y, preds["max"], val.subject, n_classes, n_boot, seed),
-           "min": bootstrap_subject_ci(val.y, preds["min"], val.subject, n_classes, n_boot, seed)}
-    if preds["random"]:
-        out["mean_random"] = bootstrap_subject_ci(val.y, np.stack(preds["random"]), val.subject, n_classes,
-                                                  n_boot, seed)
-    return out
-
-
-# --------------------------------------------------------------------------------------------------- training core
 def _lr_lambda(total: int, warmup: int) -> Callable[[int], float]:
     def fn(step: int) -> float:
         if warmup and step < warmup:
@@ -416,27 +161,6 @@ class _Amp:
             self.scaler.update()
         else:
             opt.step()
-
-
-def _run_dir(cfg: dict[str, Any], kind: str) -> Path:
-    rid = cfg["run"]["id"] or f"{kind}-{datetime.now():%Y%m%d-%H%M%S}"
-    d = Path(cfg["run"]["out_dir"]) / str(rid)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def _write_history(run: Path, rows: list[dict[str, Any]]) -> None:
-    """history.csv (dict-valued columns, e.g. per-subject accuracy, are JSON strings) and history.json."""
-    keys: list[str] = []
-    for r in rows:
-        keys += [k for k in r if k not in keys]
-    with open(run / "history.csv", "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=keys)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: (json.dumps(v, sort_keys=True) if isinstance(v, (dict, list)) else v)
-                        for k, v in r.items()})
-    (run / "history.json").write_text(dumps(rows), encoding="utf-8")
 
 
 def _train_epochs(*, model, loader, params, epochs, lr, warmup_epochs, cfg, amp, device, aug_gen,
@@ -478,15 +202,6 @@ def param_groups_of(model: nn.Module, params: list[nn.Parameter], wd: float) -> 
     return [{**g, "params": [p for p in g["params"] if id(p) in keep]} for g in groups]
 
 
-def _py_state(rng: random.Random) -> list:
-    v, internal, gauss = rng.getstate()
-    return [v, list(internal), gauss]
-
-
-def _set_py_state(rng: random.Random, st: list) -> None:
-    rng.setstate((st[0], tuple(st[1]), st[2]))
-
-
 def _teacher_logits_fn(teacher: nn.Module, space: SearchSpace, amp: _Amp):
     """Returns f(xb) -> teacher logits under no_grad (teacher in eval mode, max arch)."""
     def fn(xb):
@@ -495,15 +210,59 @@ def _teacher_logits_fn(teacher: nn.Module, space: SearchSpace, amp: _Amp):
     return fn
 
 
-def _make_teacher(net: ElasticSupernet) -> ElasticSupernet:
-    teacher = copy.deepcopy(net).eval()
-    for p in teacher.parameters():
-        p.requires_grad_(False)
-    return teacher
+
+class _SandwichSampler:
+    """Callable producing the sandwich archs of one batch for the stage's unlocked dims."""
+
+    def __init__(self, space: SearchSpace, unlocked: frozenset, rng: random.Random, k_random: int):
+        self.space, self.unlocked, self.rng, self.k_random = space, unlocked, rng, k_random
+
+    def __call__(self) -> list[ArchConfig]:
+        return sample_sandwich(self.space, self.unlocked, self.rng, self.k_random)
 
 
-def _loader_state(loader: DataLoader) -> torch.Tensor:
-    return loader.generator.get_state()
+class _SupernetLoss:
+    """Per-stage sandwich loss: CE for archs that need no teacher, KD otherwise. Teacher logits are computed ONCE
+    per batch (``batch_context``) and reused by every arch of the sandwich."""
+
+    def __init__(self, net: ElasticSupernet, teacher_fn: Callable | None, max_arch: ArchConfig,
+                 apply_to_max: bool, alpha: float, temperature: float):
+        self.net, self.teacher_fn, self.max_arch = net, teacher_fn, max_arch
+        self.apply_to_max, self.alpha, self.temperature = apply_to_max, alpha, temperature
+
+    def needs_teacher(self, arch: ArchConfig) -> bool:
+        return self.teacher_fn is not None and (self.apply_to_max or arch != self.max_arch)
+
+    def batch_context(self, xb: torch.Tensor, archs: list[ArchConfig]):
+        if self.teacher_fn is not None and any(self.needs_teacher(a) for a in archs):
+            return self.teacher_fn(xb)
+        return None
+
+    def __call__(self, xb, yb, arch, ctx):
+        return kd_loss(self.net(xb, arch), ctx if self.needs_teacher(arch) else None, yb, self.alpha,
+                       self.temperature)
+
+
+class _EpochRecorder:
+    """End-of-epoch hook of one supernet stage: validate, append to history, save ``supernet_best.pt`` on a new best."""
+
+    def __init__(self, *, net, val_ds, eval_archs, device, val_bs, run, stage_idx, stage_name, state, history, best,
+                 make_ck):
+        self.net, self.val_ds, self.eval_archs, self.device, self.val_bs = net, val_ds, eval_archs, device, val_bs
+        self.run, self.stage_idx, self.stage_name = run, stage_idx, stage_name
+        self.state, self.history, self.best, self.make_ck = state, history, best, make_ck
+
+    def __call__(self, ep: int, train_loss: float, lr: float) -> None:
+        self.state["epoch"] += 1
+        row = {"epoch": self.state["epoch"], "stage": self.stage_idx, "stage_name": self.stage_name, "lr": lr,
+               "train_loss": train_loss,
+               **validate_supernet(self.net, self.val_ds, self.eval_archs, self.device, self.val_bs)}
+        self.history.append(row)
+        if row["val_acc_mean"] > self.best["val_acc_mean"]:
+            self.best.clear()
+            self.best.update(row)
+            save_checkpoint(self.run / "supernet_best.pt",
+                            self.make_ck({}, epoch=row["epoch"], stage=self.stage_idx, val=row))
 
 
 def train_supernet(cfg: dict[str, Any], resume: str | Path | None = None) -> dict[str, Any]:
@@ -567,32 +326,15 @@ def train_supernet(cfg: dict[str, Any], resume: str | Path | None = None) -> dic
         teacher = state["teacher"]
         t_fn = _teacher_logits_fn(teacher, space, amp) if teacher is not None else None
 
-        def needs_teacher(arch, t_fn=t_fn):
-            return t_fn is not None and (apply_to_max or arch != max_arch)
-
-        def batch_ctx(xb, archs, t_fn=t_fn, needs_teacher=needs_teacher):
-            # teacher logits ONCE per batch, reused by every arch of the sandwich
-            return t_fn(xb) if t_fn is not None and any(needs_teacher(a) for a in archs) else None
-
-        def loss_for_batch(xb, yb, arch, ctx, needs_teacher=needs_teacher):
-            return kd_loss(net(xb, arch), ctx if needs_teacher(arch) else None, yb, alpha, temp)
-
-        def on_end(ep, train_loss, lr, si=si, st=st):
-            state["epoch"] += 1
-            row = {"epoch": state["epoch"], "stage": si, "stage_name": st["name"], "lr": lr,
-                   "train_loss": train_loss, **validate_supernet(net, val_ds, eval_archs, device, vbs)}
-            history.append(row)
-            if row["val_acc_mean"] > best["val_acc_mean"]:
-                best.clear()
-                best.update(row)
-                save_checkpoint(run / "supernet_best.pt",
-                                make_ck({}, epoch=row["epoch"], stage=si, val=row))
-
+        loss_fn = _SupernetLoss(net, t_fn, max_arch, apply_to_max, alpha, temp)
+        on_end = _EpochRecorder(net=net, val_ds=val_ds, eval_archs=eval_archs, device=device, val_bs=vbs, run=run,
+                                stage_idx=si, stage_name=st["name"], state=state, history=history, best=best,
+                                make_ck=make_ck)
         _train_epochs(model=net, loader=loader, params=list(net.parameters()), epochs=int(st["epochs"]),
                       lr=float(st["lr"]), warmup_epochs=float(st["warmup_epochs"]), cfg=cfg, amp=amp,
                       device=device, aug_gen=aug_gen,
-                      archs_for_batch=lambda unlocked=unlocked: sample_sandwich(space, unlocked, arch_rng, k_rand),
-                      loss_for_batch=loss_for_batch, batch_context=batch_ctx, on_epoch_end=on_end)
+                      archs_for_batch=_SandwichSampler(space, unlocked, arch_rng, k_rand),
+                      loss_for_batch=loss_fn, batch_context=loss_fn.batch_context, on_epoch_end=on_end)
         if si == 0:
             if cfg["reorder"]["enabled"]:
                 state["reorder"] = _reorder(net, train_ds, cfg, device, seed)
@@ -679,19 +421,6 @@ def _reorder(net: ElasticSupernet, train_ds: data.WindowDataset, cfg: dict[str, 
             "ffn_moved": [moved(p) for p in perms["ffn"]], **perms}
 
 
-def _check_resume(rs: dict[str, Any], cfg: dict[str, Any], ident: dict[str, Any]) -> None:
-    done = int(rs["stage"]) + 1
-    old, new = rs["config"], cfg
-    if rs["data_identity"]["npz_sha256"]["train"] != ident["npz_sha256"]["train"] or \
-            rs["data_identity"]["npz_sha256"]["val"] != ident["npz_sha256"]["val"]:
-        raise provenance.DataMismatchError("cannot resume: the data differs from the checkpoint's data")
-    keys = ("seed", "batch_size", "weight_decay", "grad_clip", "sandwich", "kd", "augment", "reorder")
-    for k in keys:
-        if old[k] != new[k]:
-            raise ValueError(f"cannot resume: config key '{k}' changed ({old[k]!r} -> {new[k]!r})")
-    if [dict(s) for s in old["stages"][:done]] != [dict(s) for s in new["stages"][:done]]:
-        raise ValueError("cannot resume: the already completed stages differ from the checkpoint's config")
-
 
 # ---------------------------------------------------------------------------------------------------- seeds
 def train_supernet_seeds(cfg: dict[str, Any], seeds: list[int]) -> dict[str, Any]:
@@ -751,61 +480,6 @@ def load_teacher(path: str | Path, space: SearchSpace, device: torch.device, ide
         p.requires_grad_(False)
     return fn, m, arch, {"path": str(path), "sha256": data.sha256_file(path),
                          "weights_sha256": state_sha256(ck["model"]), "kind": ck["kind"], "arch": arch.to_dict()}
-
-
-def supernet_train_macs(cfg: dict[str, Any], space: SearchSpace, steps_per_epoch: int, n_draws: int = 256) -> float:
-    """Training MACs of the supernet schedule (student forward only, per sample, summed over all optimiser steps).
-
-    Per stage: steps * (MACs of max + min + k random archs), where the expected MACs of the sampled archs are the mean
-    over ``n_draws`` seeded draws of the same sampler the training loop uses. Teacher forwards, reordering and
-    validation are excluded (also on the standalone side), so the budget compares student optimisation work only."""
-    from .latency import count_macs
-
-    k, rng = int(cfg["sandwich"]["k_random"]), random.Random(int(cfg["seed"]))
-    total = 0.0
-    for st in cfg["stages"]:
-        unlocked = frozenset(st["elastic"])
-        per_step = [sum(count_macs(space, a) for a in sample_sandwich(space, unlocked, rng, k))
-                    for _ in range(n_draws if unlocked else 1)]
-        total += int(st["epochs"]) * steps_per_epoch * float(np.mean(per_step))
-    return total
-
-
-def standalone_epochs(cfg: dict[str, Any], steps_per_epoch: int, space: SearchSpace | None = None,
-                      arch: ArchConfig | None = None) -> tuple[int, dict[str, Any]]:
-    """Epochs for the variant and the budget accounting.
-
-    ``compute_matched`` equalises the budget with the supernet schedule under ``standalone.match``:
-    ``passes`` (default) = forward/backward passes, sum over stages of epochs * steps * sandwich size, rounded up.
-    This is
-    NOT FLOPs: the supernet's passes include smaller subnets, so a pass-matched standalone gets more FLOPs than the
-    supernet's average pass. ``flops`` = analytic training MACs (see
-    :func:`supernet_train_macs`; backward = 2x forward, so train MACs = 3x forward MACs, a factor that
-    cancels in the ratio): epochs = ceil(supernet MACs / (steps * MACs(arch))). Needs ``space`` and ``arch``."""
-    sa, k = cfg["standalone"], int(cfg["sandwich"]["k_random"])
-    sup_passes = sum(int(s["epochs"]) * steps_per_epoch * sandwich_size(s, k) for s in cfg["stages"])
-    info: dict[str, Any] = {"supernet_passes": sup_passes, "steps_per_epoch": steps_per_epoch,
-                            "match": sa["match"] if sa["variant"] == "compute_matched" else None}
-    if sa["variant"] == "compute_matched":
-        if sa["epochs"]:
-            epochs = int(sa["epochs"])
-        elif sa["match"] == "flops":
-            if space is None or arch is None:
-                raise ValueError("standalone.match=flops needs the search space and the arch")
-            from .latency import count_macs
-
-            sup = supernet_train_macs(cfg, space, steps_per_epoch)
-            epochs = max(1, math.ceil(sup / (steps_per_epoch * count_macs(space, arch))))
-            sup_epochs = sum(int(s["epochs"]) for s in cfg["stages"])
-            info.update({"epoch_ratio": epochs / sup_epochs, "supernet_epochs": sup_epochs,
-                         "supernet_train_macs": 3 * sup,
-                         "standalone_train_macs": 3 * epochs * steps_per_epoch * count_macs(space, arch)})
-        else:
-            epochs = math.ceil(sup_passes / steps_per_epoch)
-    else:
-        epochs = int(sa["epochs"] or sum(int(s["epochs"]) for s in cfg["stages"]))
-    info["standalone_passes"] = epochs * steps_per_epoch
-    return epochs, info
 
 
 def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = None,
@@ -914,6 +588,7 @@ def train_standalone(cfg: dict[str, Any], arch_spec: str, variant: str | None = 
     return metrics
 
 
+
 # --------------------------------------------------------------------------------------------------- evaluate
 def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict[str, Any],
                         force: bool = False, ledger: str | Path | None = None,
@@ -989,46 +664,3 @@ def evaluate_checkpoint(checkpoint: str | Path, arch_specs: list[str], cfg: dict
     (run / "test_results.md").write_text(results_markdown(report), encoding="utf-8")
     provenance.append_ledger(ledger_path, {"event": "done", "checkpoint_sha256": ck_sha, "n_scored": len(results)})
     return report
-
-
-def run_report_markdown(m: dict[str, Any]) -> str:
-    """Short training-run report; always states the split usage and the winner's-curse caveat."""
-    b = m["best"]
-    lines = [f"# {m['kind']} run (seed {m['seed']})", "", f"Selection: {m['selection']}.", ""]
-    if m["kind"] == "supernet":
-        lines.append(f"Selected epoch {b['epoch']}: select_val accuracy max {b['val_acc_max']:.4f}, min "
-                     f"{b['val_acc_min']:.4f}, mean subnet {b['val_acc_mean']:.4f}.")
-    else:
-        lines += [f"Variant {m['variant']}, arch {m['arch_spec']}, {m['epochs']} epochs; selected epoch "
-                  f"{b['epoch']}: select_val accuracy {b['val_acc']:.4f}.", "", f"Budget accounting: {m['passes']}"]
-        if m["passes"].get("match") == "passes":
-            lines += ["", "Budget matching is by forward/backward passes, NOT by FLOPs."]
-        fm = m.get("flops_matched")
-        if fm and fm["ratio_exceeds_threshold"]:
-            lines += ["", f"WARNING: FLOP matching gave this arch {fm['epoch_ratio']:.1f}x the supernet's epochs "
-                      f"({fm['standalone_epochs']} vs {fm['supernet_epochs']}; threshold "
-                      f"{fm['ratio_warn_threshold']:g}x); the epoch budget is far from the supernet's."]
-    fe = m["final_epoch"]
-    fin = (f"mean subnet {fe['val_acc_mean']:.4f}, max {fe['val_acc_max']:.4f}, min {fe['val_acc_min']:.4f}"
-           if m["kind"] == "supernet" else f"{fe['val_acc']:.4f}")
-    lines += ["", f"Final epoch ({fe['epoch']}) select_val accuracy (not selected): {fin}.",
-              "", "Selection asymmetry: the supernet keeps the best epoch by mean accuracy over several archs, the "
-              "standalone keeps the best epoch for its own single arch on select_val, so the standalone enjoys a "
-              "larger selection advantage (winner's-curse inflation). Compare best-vs-best only with this in mind; "
-              "the final-epoch numbers are the unselected like-for-like point."]
-    lines += ["", "These are select_val numbers (optimistic, the checkpoint was chosen on them), not test results.",
-              "", SPLIT_USAGE, "", WINNERS_CURSE, ""]
-    return "\n".join(lines)
-
-
-def results_markdown(rep: dict[str, Any]) -> str:
-    names = rep["class_names"] or [str(i) for i in range(len(rep["results"][0]["per_class_recall"]))]
-    lines = [f"# Test results ({rep['kind']}, checkpoint epoch {rep['checkpoint_epoch']}, n={rep['n_test']})", "",
-             "| arch | params | accuracy | macro-F1 | " + " | ".join(f"recall {n}" for n in names) + " |",
-             "|---|---|---|---|" + "---|" * len(names)]
-    for r in rep["results"]:
-        rec = " | ".join("n/a" if v is None else f"{v:.3f}" for v in r["per_class_recall"])
-        lines.append(f"| {r['arch_spec']} | {r['params']:,} | {r['accuracy']:.4f} | {r['macro_f1']:.4f} | {rec} |")
-    lines += ["", "Test numbers are from the one-shot test split (not used for any selection).", SPLIT_USAGE,
-              "", WINNERS_CURSE]
-    return "\n".join(lines) + "\n"

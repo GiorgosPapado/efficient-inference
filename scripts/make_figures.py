@@ -1,6 +1,6 @@
 """Regenerate the README figures from raw run outputs (needs numpy + matplotlib only).
 
-    python scripts/make_figures.py [--runs runs] [--out docs/figures]
+    python scripts/make_figures.py [--runs runs]   (falls back to results/ofa when runs/ is absent) [--out docs/figures]
 
 Predicted-vs-measured latency is not plotted: out-of-fold predictions are not stored in the run, and the package
 predictor needs torch to import. Figure (a) therefore shows measured latency vs parameter count, annotated with the
@@ -16,12 +16,25 @@ from pathlib import Path
 
 import matplotlib
 
+COMMITTED = Path(__file__).resolve().parent.parent / "results" / "ofa"
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 
+def _train_dir(runs: Path) -> Path:
+    """Raw run dir if present, else the committed copy under results/ofa."""
+    raw = runs / "ofa_train_gpu" / "gpu-main"
+    return raw if raw.is_dir() else COMMITTED / "train"
+
+
+def _latency_dir(runs: Path) -> Path:
+    raw = runs / "ofa_latency_v2"
+    return raw if raw.is_dir() else COMMITTED / "latency"
+
+
 def _best_epoch(runs: Path) -> int:
-    p = runs / "ofa_train_gpu" / "gpu-main" / "metrics.json"
+    p = _train_dir(runs) / "metrics.json"
     try:
         return int(json.loads(p.read_text(encoding="utf-8"))["best"]["epoch"])
     except (OSError, KeyError, ValueError) as e:
@@ -39,7 +52,7 @@ def _report_metrics(path: Path) -> tuple[str, str] | None:
 
 
 def latency_figure(runs: Path, out: Path) -> Path:
-    d = runs / "ofa_latency_v2"
+    d = _latency_dir(runs)
     rows = _read_csv(d / "latency_table.csv")
     params = [float(r["params"]) for r in rows]
     lat = [float(r["latency_ms"]) for r in rows]
@@ -64,7 +77,7 @@ def latency_figure(runs: Path, out: Path) -> Path:
 
 
 def accuracy_figure(runs: Path, out: Path) -> Path:
-    rows = _read_csv(runs / "ofa_train_gpu" / "gpu-main" / "history.csv")
+    rows = _read_csv(_train_dir(runs) / "history.csv")
     best_epoch = _best_epoch(runs)
     ep = [int(r["epoch"]) for r in rows]
     fig, ax = plt.subplots(figsize=(6.5, 4.2), facecolor="white")

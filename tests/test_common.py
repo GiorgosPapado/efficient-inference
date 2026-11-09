@@ -10,7 +10,7 @@ from ort_common.report import markdown_table, write_results
 from ort_common.stats import latency_stats, percentile, time_callable
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = [ROOT / "bert_qa/configs/bert_qa.yaml", ROOT / "seq2seq_translation/configs/m2m100.yaml"]
+CONFIGS = [ROOT / "archive/bert_qa/configs/bert_qa.yaml", ROOT / "archive/seq2seq_translation/configs/m2m100.yaml"]
 
 
 def test_percentile_matches_known_values():
@@ -117,7 +117,7 @@ def test_no_personal_absolute_paths_in_sources_configs_readmes():
         rel = p.relative_to(ROOT).parts
         if not p.is_file() or any(x in SKIP_DIRS or x.endswith(".egg-info") for x in rel):
             continue
-        if p.name in {"LEGACY_NOTES.md", "test_common.py"}:
+        if p.name in {"LEGACY_NOTES.md", "test_common.py", "prepublish_check.py"}:
             continue
         if p.suffix in {".py", ".yaml", ".yml", ".md", ".toml", ".txt"} or p.name == "Makefile":
             scanned.append(p)
@@ -128,6 +128,6 @@ def test_no_personal_absolute_paths_in_sources_configs_readmes():
 
 
 def test_notebooks_have_no_personal_paths():
-    for nb in ROOT.glob("*/notebooks/*.ipynb"):
+    for nb in ROOT.glob("archive/*/notebooks/*.ipynb"):
         text = nb.read_text(encoding="utf-8")
         assert "/data1" not in text and "giorgospap" not in text, nb

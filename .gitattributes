@@ -5,3 +5,8 @@
 *.md text eol=lf
 *.toml text eol=lf
 *.ipynb text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.csv text eol=lf

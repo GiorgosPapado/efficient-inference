@@ -1,0 +1,14 @@
+# prepare-data for the multi-seed run: same split as the committed single-seed run
+# (22 train / 5 select_val / 5 test / 4 search_val subjects, split.seed 0).
+# runs/ofa_data_sv already exists on the author's machine; only re-run prepare-data if it is missing.
+# Do NOT change split.seed or sizes: checkpoints are bound to the data hashes and evaluate refuses a mismatch.
+data:
+  data_dir: null
+  url: https://archive.ics.uci.edu/static/public/481/emg+data+for+gestures.zip
+  expected_size: 17699840
+  timeout_s: 60
+  source_npz: null
+windowing: {window_ms: 200, stride_ms: 100, target_hz: null, gap_ms: 100, purity: 1.0, classes: [1, 2, 3, 4, 5, 6]}
+split: {train: 22, val: 5, test: 5, seed: 0, search_val_subjects: 4}
+output:
+  out_dir: runs/ofa_data_sv
