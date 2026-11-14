@@ -131,6 +131,7 @@ def test_pareto_hand_cases():
 
 
 def test_rank_agreement_hand_cases():
+    pytest.importorskip("scipy")
     r = S.rank_agreement([1, 2, 3, 4], [10, 20, 30, 40])
     assert r["kendall_tau"] == pytest.approx(1) and r["spearman_rho"] == pytest.approx(1)
     r = S.rank_agreement([1, 2, 3, 4], [4, 3, 2, 1])

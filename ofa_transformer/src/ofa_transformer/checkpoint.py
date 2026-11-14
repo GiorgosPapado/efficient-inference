@@ -5,9 +5,10 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import torch
+if TYPE_CHECKING:  # torch is imported lazily so dumps/json_safe work without the ML stack (study.py, no-torch CI)
+    import torch
 
 KINDS = ("supernet", "standalone")
 _TENSOR_KEYS = ("model", "teacher_model")
@@ -20,6 +21,8 @@ def plain(obj: Any) -> Any:
         return {k if isinstance(k, (int, str)) else str(k): plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [plain(v) for v in obj]
+    import torch
+
     if isinstance(obj, torch.Tensor) or obj is None:
         return obj
     for t in (bool, int, float, str):  # also turns subclasses (np.float64, TorchVersion) into the builtin type
@@ -33,11 +36,15 @@ def plain(obj: Any) -> Any:
 def save_checkpoint(path: str | Path, ck: dict[str, Any]) -> None:
     if ck.get("kind") not in KINDS:
         raise ValueError(f"checkpoint kind must be one of {KINDS}, got {ck.get('kind')!r}")
+    import torch
+
     torch.save({k: (v if k in _TENSOR_KEYS or k == "rng" else plain(v)) for k, v in ck.items()}, path)
 
 
 def load_checkpoint(path: str | Path, kinds: tuple[str, ...] = KINDS, map_location: str = "cpu") -> dict[str, Any]:
     """``torch.load(weights_only=True)`` + validation of ``ck['kind']``; pickles with arbitrary objects are refused."""
+    import torch
+
     ck = torch.load(path, map_location=map_location, weights_only=True)
     if not isinstance(ck, dict) or "kind" not in ck:
         raise ValueError(f"{path} is not a checkpoint written by this package (no 'kind')")
@@ -50,6 +57,8 @@ def load_checkpoint(path: str | Path, kinds: tuple[str, ...] = KINDS, map_locati
 
 def state_sha256(state: dict[str, torch.Tensor]) -> str:
     """Hash of tensor names, dtypes, shapes and bytes (independent of file metadata / how it was saved)."""
+    import torch
+
     h = hashlib.sha256()
     for k in sorted(state):
         t = state[k].detach().cpu().contiguous()
