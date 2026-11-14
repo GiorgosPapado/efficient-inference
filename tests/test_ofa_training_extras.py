@@ -172,11 +172,18 @@ def test_standalone_init_is_the_supernet_slice(env, monkeypatch):
     cfg, _ = env
     sp = SearchSpace(**SPACE)
     captured = {}
-    monkeypatch.setattr(train, "_train_epochs", lambda **kw: (captured.setdefault(
-        "init", {k: v.clone() for k, v in kw["model"].state_dict().items()}), (_ for _ in ()).throw(StopIteration))[1])
+
+    class _Stop(Exception):
+        """Abort train_standalone right after capturing the initial weights."""
+
+    def _capture_and_stop(**kw):
+        captured["init"] = {k: v.clone() for k, v in kw["model"].state_dict().items()}
+        raise _Stop
+
+    monkeypatch.setattr(train, "_train_epochs", _capture_and_stop)
     for init in ("supernet_slice", "default"):
         captured.clear()
-        with pytest.raises(StopIteration):
+        with pytest.raises(_Stop):
             train.train_standalone(_rid(cfg, "i" + init, standalone={"init": init, "epochs": 1}), "min")
         torch.manual_seed(cfg["seed"])
         ref = extract_subnet(ElasticSupernet(sp), sp.min_arch()).state_dict()

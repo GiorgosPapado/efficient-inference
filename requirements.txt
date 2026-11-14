@@ -5,7 +5,8 @@
 # CPU-only torch wheel (smaller): pip install torch --index-url https://download.pytorch.org/whl/cpu
 numpy
 pyyaml
-torch>=2.0
+# <2.9: optimum 1.x's ONNX exporter needs torch.onnx.symbolic_opset14._attention_scale (removed in torch 2.9)
+torch>=2.0,<2.9
 transformers>=4.35,<5
 optimum[onnxruntime]>=1.14,<2
 onnx

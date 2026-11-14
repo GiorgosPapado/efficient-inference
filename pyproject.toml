@@ -14,12 +14,13 @@ dependencies = ["numpy", "pyyaml"]
 # The headline project (ofa_transformer) uses `ofa` / `ofa-cuda-latency`.
 # ml (CPU) and gpu are MUTUALLY EXCLUSIVE: both pull a different onnxruntime wheel (onnxruntime vs onnxruntime-gpu).
 # Install exactly one. Bounds match requirements.txt.
+# torch<2.9: optimum 1.x's ONNX exporter imports torch.onnx.symbolic_opset14._attention_scale, removed in torch 2.9.
 ml = [
-  "torch>=2.0", "transformers>=4.35,<5", "optimum[onnxruntime]>=1.14,<2", "onnx",
+  "torch>=2.0,<2.9", "transformers>=4.35,<5", "optimum[onnxruntime]>=1.14,<2", "onnx",
   "datasets", "evaluate", "sentencepiece", "pandas",
 ]
 gpu = [
-  "torch>=2.0", "transformers>=4.35,<5", "optimum[onnxruntime-gpu]>=1.14,<2", "onnx",
+  "torch>=2.0,<2.9", "transformers>=4.35,<5", "optimum[onnxruntime-gpu]>=1.14,<2", "onnx",
   "datasets", "evaluate", "sentencepiece", "pandas",
 ]
 # Phase 1 of ofa_transformer only needs numpy + pyyaml; torch/sklearn are for the supernet phases.

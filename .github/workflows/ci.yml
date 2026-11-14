@@ -50,14 +50,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-      - name: Install CPU torch, then the ml + dev extras
+      - name: Install CPU torch (<2.9 for optimum 1.x), then the ml + dev extras
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch<2.9" torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[ml,thermal,spatial,dev]"
-      - name: Pytest (thermal / spatial tests must not skip)
+      - name: Pytest archived tests (thermal / spatial must not skip; ofa tests run in the ofa job)
         env:
           FAIL_ON_SKIP: "1"
-        run: pytest -q -rs
+        run: pytest -q -rs archive/tests
   ofa:
     name: ofa tests (${{ matrix.os }}, CPU torch)
     runs-on: ${{ matrix.os }}
