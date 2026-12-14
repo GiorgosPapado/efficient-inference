@@ -77,4 +77,5 @@ jobs:
       - name: Pytest (ofa tests incl. test_ofa_smoke.py end-to-end pipeline; the smoke test must not skip)
         env:
           FAIL_ON_SKIP: "1"
+        shell: bash # PowerShell does not expand the wildcard
         run: pytest -q -rs tests/test_ofa_*.py
