@@ -48,6 +48,6 @@ ofa-transformer train-supernet --set device=cuda --set device_strict=true --set 
 
 ## Rules
 
-Never evaluate the test split during experiments. Watch temperature: the old laptop reached 92-95 C. Weights stay out of git.
+Never evaluate the test split during experiments (`gpu-main` was scored once on 2026-12-19, see `results/ofa/test/`). Watch temperature: the old laptop reached 92-95 C. Weights stay out of git.
 
 The archived `thermal_detection` fine-tune is separate and optional: it needs a thermal dataset and a decision. The archived BERT and translation notebooks are ONNX optimisation work with no training loop.

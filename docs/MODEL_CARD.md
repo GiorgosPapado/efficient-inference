@@ -35,5 +35,7 @@ sampling and self-distillation. Details: [ofa_transformer.md](ofa_transformer.md
   that also picked the epoch (optimistic); final epoch 0.790 / 0.796.
 - Search accuracies are winner's-curse inflated and deliberately not reported.
 - Latency: ONNX Runtime CPU, one laptop (i5-11400H), batch 1, per-arch noise up to 39%; predictor 5-fold CV MAPE 3.9%.
-- The test split has never been evaluated. No fairness or per-subject robustness analysis has been done.
+- Test split (5 subjects, 1808 windows, scored once on 2026-12-19): accuracy 0.827 (min arch) to 0.842 (search pick
+  c02), max arch 0.833; see [`test_results.md`](../results/ofa/test/test_results.md). Single seed, no confidence
+  interval. Radial and ulnar deviation recall is 0.67-0.74. No fairness or per-subject robustness analysis has been done.
 - Code licence MIT; data licence CC BY 4.0 (attribution required for anything derived from it).

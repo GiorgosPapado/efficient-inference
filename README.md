@@ -5,7 +5,8 @@ a latency predictor and an evolutionary subnet search. Earlier ONNX Runtime expe
 detection, spatial captioning) are kept under [`archive/`](archive/README.md).
 
 **Result:** over 150 exported sub-networks, CPU latency spans 0.330-2.573 ms and a small predictor estimates it with 3.9%
-mean error (5-fold CV, one laptop). Single seed; the test split has not been evaluated ([caveats](#caveats-read-before-quoting-anything-above)).
+mean error (5-fold CV, one laptop). Test accuracy of five sub-networks on 5 unseen subjects is
+0.827-0.842. Single seed ([caveats](#caveats-read-before-quoting-anything-above)).
 
 ![Demo page: the latency-budget explorer](docs/figures/demo.png)
 
@@ -26,6 +27,7 @@ code or weights and makes no claim to match their results. Data: UCI "EMG Data f
 | Latency table | 150 archs, 0.330-2.573 ms (ONNX Runtime 1.31.1, CPU i5-11400H, batch 1) | [`results/ofa/latency/latency_predictor_report.md`](results/ofa/latency/latency_predictor_report.md) |
 | Latency predictor (5-fold CV) | ridge on log-latency: MAPE 3.9%, Spearman 0.994 (median per-arch measurement noise 13.3%, max 39.1%); linear-in-params 17.1%, linear-in-MACs 15.1% (5-fold CV over the 150 archs, same table; random-arch CV, not held-out hardware) | same report |
 | Supernet, best epoch 80 of 95 (epoch chosen by mean-subnet val accuracy) | select_val accuracy 0.8166 (max arch) / 0.8122 (min arch, 58,118 params); final epoch 95: 0.790 (max) / 0.796 (min) | [`results/ofa/train/metrics.json`](results/ofa/train/metrics.json) |
+| **Test split** (5 subjects, 1808 windows, scored once on 2026-12-19) | accuracy / macro-F1: min 0.827 / 0.827 (58,118 params), max 0.833 / 0.833 (1,205,126), random:7 0.829 / 0.828, search pick c02 0.842 / 0.841 (390,214), search pick c03 0.832 / 0.831; no confidence interval | [`results/ofa/test/test_results.md`](results/ofa/test/test_results.md) |
 | Evolutionary search (search_val = 4 subjects) | 1770 distinct archs evaluated in about 18 min (GPU); accuracy deliberately not quoted | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
 | Standalone vs supernet check | stopped at n=4 archs, tau 0.0, bootstrap CI [-1,1]; computed with a scratch script not in the repo; rank correlation not interpretable | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
 
@@ -46,7 +48,9 @@ Small evidence files are committed under [`results/ofa/`](results/ofa/); `runs/`
   they are optimistic and have wide uncertainty.
 - Search accuracies are winner's-curse inflated and are not reported as results.
 - Latency is an ONNX Runtime **CPU proxy** on one laptop (per-arch noise up to 39%; measured on a shared machine with another process using ~15-25% CPU), not a measurement on the real target.
-- The **test split has never been evaluated**; no result here is final.
+- The test split was scored **once**, on one checkpoint (seed 0), for five sub-networks fixed beforehand. With 5 subjects,
+  one seed and no confidence interval, the 1.5-point spread does not rank them. Radial and ulnar deviation are the
+  weakest classes (recall 0.67-0.74).
 - Latency was measured on ONNX exports of sub-networks of the trained `supernet_best.pt` (latency does not depend on weight values); 150 archs from one table.
 
 ## Demo
