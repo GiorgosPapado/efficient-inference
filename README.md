@@ -67,7 +67,7 @@ the measured latency. It runs the ONNX sub-network only if a matching `.onnx` fi
 are gitignored and none are shipped), otherwise it says that only metadata is shown. It never shows accuracy, and the
 caveats above are displayed in the page. Candidates are ordered by parameter count, not accuracy.
 
-Design rationale, costs and limits: [docs/DECISIONS.md](docs/DECISIONS.md). Model card: [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+Design rationale, costs and limits: [docs/DECISIONS.md](docs/DECISIONS.md). Model card: [docs/MODEL_CARD.md](docs/MODEL_CARD.md). Next steps: [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md).
 `make smoke` runs the whole pipeline (train, ONNX export, latency, predictor, search) on tiny synthetic data in about a minute on CPU.
 A CPU `Dockerfile` and a ruff `.pre-commit-config.yaml` are provided.
 
