@@ -35,12 +35,3 @@ SQuAD v2 `validation`, `.shuffle(seed=123).select(range(10000))` (cell 22), `eva
 | ONNX Optimized FP16 | 82.658651 | 0.005555 | 0.539513 |
 
 Note: in cells 25 and 27 the "Base model" and "Pruned" PyTorch rows are both evaluated with the **pruned** model tokenizer (`madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1`), and all ONNX variants are exports of the pruned model (cell 9). Evaluation ran on `device = "cuda"` / `CUDAExecutionProvider` (cells 25, 28).
-
-## Sanity checks (cells 35 and 37)
-
-Question "What is VOXReality?", context "VOXReality is a great project":
-
-| Model | answer | score | start | end |
-| --- | --- | --- | --- | --- |
-| PyTorch pipeline (cell 35) | a great project | 0.9116794466972351 | 14 | 29 |
-| ONNX pipeline, `bert_onnx_pruned` (cell 37; saved execution count 39) | a great project | 0.9354177713394165 | 14 | 29 |
