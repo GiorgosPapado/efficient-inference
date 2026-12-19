@@ -105,7 +105,6 @@ numbers are the notebooks' saved outputs, not script output.
   `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` (the model actually exported).
 - `facebook/m2m100_418M` (model id used in the M2M100 notebook).
 - Datasets: SQuAD v2 (`rajpurkar/squad_v2`).
-- `voxreality/rgb_language_cap_onnx` and `voxreality/rgb_language_vqa_onnx` (used by `spatial_captioning`).
 
 Licences, as stated on the Hugging Face pages checked on 2026-12-19:
 
@@ -115,7 +114,6 @@ Licences, as stated on the Hugging Face pages checked on 2026-12-19:
 | `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | |
 | `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
 | SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
-| `voxreality/rgb_language_cap_onnx`, `voxreality/rgb_language_vqa_onnx` | Apache-2.0 | |
 
 UCI EMG Data for Gestures: CC BY 4.0 (Lobov et al., Sensors 18(4):1122, 2018, doi:10.3390/s18041122). This repo contains no model weights.
 
@@ -130,7 +128,7 @@ Moved to [`archive/`](archive/README.md) (still installable and tested; see that
 - [`archive/bert_qa/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: BERT-large SQuAD v2 export, optimisation, fp16 (the int8 path is new and has not been run), latency. Only 2023 anecdotal notebook numbers exist (one un-seeded run, hardware not recorded).
 - [`archive/seq2seq_translation/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: M2M100 (418M) encoder / decoder export and combined session. Two single un-warmed timings, anecdotal.
 - [`archive/thermal_detection/`](archive/thermal_detection/README.md) - thermal person detection (SSDLite), ONNX export, INT8 and fp16, AP and latency comparison; dataset not stored here.
-- [`archive/spatial_captioning/`](archive/spatial_captioning/README.md) - **toy** latency / output-agreement benchmarks for the author's voxreality ONNX captioning and VQA models; quality is unevaluated.
+- [`archive/spatial_captioning/`](archive/spatial_captioning/README.md) - **toy** latency / output-agreement benchmarks for any ONNX captioning and VQA models in the expected layout (none shipped); quality is unevaluated.
 
 The original notebooks (outputs stripped) are under `archive/*/notebooks/`; what was dropped is in [archive/LEGACY_NOTES.md](archive/LEGACY_NOTES.md).
 Notebook-derived results with all their caveats: [archive/docs/bert_seq2seq_results.md](archive/docs/bert_seq2seq_results.md).

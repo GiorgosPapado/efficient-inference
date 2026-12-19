@@ -1,13 +1,13 @@
-# spatial_captioning: latency and variant checks for the voxreality ONNX models
+# spatial_captioning: latency and variant checks for ONNX captioning and VQA models
 
-Benchmarks for the author's Hugging Face ONNX models (Apache-2.0):
+Benchmarks for ONNX models you supply (none are shipped or downloaded):
 
-* `voxreality/rgb_language_cap_onnx`: captioner as `encoder`, `decoder` and `decoder_with_past` ONNX files.
-* `voxreality/rgb_language_vqa_onnx`: visual question answering as a single `model.onnx`.
+* an image captioner exported as `encoder`, `decoder` and, optionally, `decoder_with_past` ONNX files;
+* a visual question answering model exported as a single ONNX file.
 
-The PyTorch repositories are gated, so this module works from the ONNX files only. **There is no export code here**, and
-**no accuracy claim**: the model cards report none and the SADAMB test data is not public. Everything below measures
-latency or numeric agreement between variants. Agreement with a reference is not accuracy.
+This module works from the ONNX files only. **There is no export code here**, and **no accuracy claim**: everything below
+measures latency or numeric agreement between variants. Agreement with a reference is not accuracy. Check the licence of
+any model you use.
 
 ## What it does
 
@@ -40,20 +40,19 @@ come from the preprocessor config when it yields the declared shape, other input
 override per input with `vqa.inputs.<name>.shape` / `.fill` (real token ids need the model's tokenizer, which is not
 bundled).
 
-## Checked against the published models (2026-12-19)
+## Model layout
 
-The fp32 files from both Hub repos were downloaded and run on CPU with `bench-caption`, `compare-variants` and
-`bench-vqa`:
+One directory per captioner variant, holding `encoder_model.onnx`, `decoder_model.onnx`,
+`decoder_with_past_model.onnx` (or set `caption.files`), `config.json` and `preprocessor_config.json`. The VQA directory
+holds `model.onnx` and `preprocessor_config.json`. If the image axes are dynamic, set
+`vqa.inputs.pixel_values.shape`, for example `[1, 3, 384, 384]`.
 
-* File names: `encoder_model.onnx`, `decoder_model.onnx`, `decoder_with_past_model.onnx` and `model.onnx`, one flat
-  directory per repo. No fp16 or INT8 files are published.
-* The cached and non-cached decode loops produced the same tokens (3 seeded noise images, 16 steps).
-* `decoder_start_token_id` and `eos_token_id` are both 50256 in the captioner's `config.json`.
-* The VQA image axes are dynamic, so the default config sets `vqa.inputs.pixel_values.shape`.
+The commands were run end to end on CPU on 2026-12-19 with real exported fp32 models (a captioner and a single-graph VQA
+model); the cached and non-cached decode loops produced the same tokens.
 
 Each id is taken from the config (`caption.*`) if set, otherwise from the variant directory's `config.json`. A missing
 EOS id means no early stop; a missing start id raises. No latency numbers are recorded in this repo; run the commands on
-your hardware. The unit tests use tiny synthetic ONNX graphs, not the published models.
+your hardware. The unit tests use tiny synthetic ONNX graphs, not real models.
 
 The decoding loops reuse `checked_inputs` from `seq2seq_translation.inference`, so both modules must be installed.
 
