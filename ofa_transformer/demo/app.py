@@ -31,17 +31,17 @@ td,th{border:1px solid #ccc;padding:3px 8px;text-align:right}</style>
 <div id="out"></div><h3>All candidates</h3><div id="all"></div>
 <script>
 const b=document.getElementById('b'),bv=document.getElementById('bv');
-function row(c){return `<tr><td>${c.id}</td><td>${c.tags.join(',')}</td><td>${c.params.toLocaleString()}</td>
+function row(c){return `<tr><td>${c.id}</td><td>${c.tags.join(',')}</td><td>${c.params.toLocaleString('en-US')}</td>
 <td>${c.predicted_ms.toFixed(3)}</td><td>${c.measured_ms==null?'n/a (not in table)':c.measured_ms.toFixed(3)}</td></tr>`}
 async function go(){bv.textContent=(+b.value).toFixed(2);
  const r=await (await fetch('/api/select?budget='+b.value)).json();let h='';
  if(r.status=='ok'){const c=r.best;h=`<h3>Largest candidate within budget: ${c.id} (${c.tags.join(', ')})</h3>
- <p>Parameters: <b>${c.params.toLocaleString()}</b>; predicted latency: <b>${c.predicted_ms.toFixed(3)} ms</b>;
+ <p>Parameters: <b>${c.params.toLocaleString('en-US')}</b>; predicted latency: <b>${c.predicted_ms.toFixed(3)} ms</b>;
  measured latency: ${c.measured_ms==null?'not in the 150-arch table':c.measured_ms.toFixed(3)+' ms (noise '+(100*c.noise_rel).toFixed(0)+'%)'}</p>
  <pre>${JSON.stringify(c.arch)}</pre><p>${r.onnx_status}</p>
  <p>${r.feasible.length} candidate(s) fit; ordered by parameter count, not accuracy.</p>`}
  else{h=`<h3>No candidate fits ${(+b.value).toFixed(2)} ms</h3><p>Fastest candidate: ${r.fastest.id}, predicted
- ${r.fastest.predicted_ms.toFixed(3)} ms, ${r.fastest.params.toLocaleString()} params.</p>`}
+ ${r.fastest.predicted_ms.toFixed(3)} ms, ${r.fastest.params.toLocaleString('en-US')} params.</p>`}
  document.getElementById('out').innerHTML=h}
 b.oninput=go;go();
 fetch('/api/candidates').then(r=>r.json()).then(cs=>{document.getElementById('all').innerHTML=

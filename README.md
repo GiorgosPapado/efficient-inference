@@ -4,6 +4,16 @@ A Once-for-All style elastic-transformer supernet for sEMG gesture recognition, 
 a latency predictor and an evolutionary subnet search. Earlier ONNX Runtime experiments (BERT QA, M2M100, thermal
 detection, spatial captioning) are kept under [`archive/`](archive/README.md).
 
+**Result:** over 150 exported sub-networks, CPU latency spans 0.330-2.573 ms and a small predictor estimates it with 3.9%
+mean error (5-fold CV, one laptop). Single seed; the test split has not been evaluated ([caveats](#caveats-read-before-quoting-anything-above)).
+
+![Demo page: the latency-budget explorer](docs/figures/demo.png)
+
+```
+pip install -e ".[ofa,dev]"   # Python 3.10+
+make demo                     # http://127.0.0.1:8000  (without make: python ofa_transformer/demo/app.py)
+```
+
 ## Headline: a Once-for-All style supernet for sEMG gesture recognition
 
 `ofa_transformer/` is a from-scratch reproduction inspired by Once-for-All (Cai et al.), HAT (Wang et al.) and DynaBERT
@@ -68,8 +78,10 @@ A CPU `Dockerfile` and a ruff `.pre-commit-config.yaml` are provided.
 
 ```
 pip install -e ".[ofa,dev]"      # Python 3.10+; ".[dev]" alone is enough for prepare-data
-ofa-transformer prepare-data     # downloads the 16.9 MB UCI zip once, outside the repo; writes runs/ofa_data/
+ofa-transformer prepare-data --set split.search_val_subjects=4 --set output.out_dir=runs/ofa_data_sv
+                                 # the split behind the results above (22/5/5/4 subjects); downloads the 16.9 MB UCI zip once
 make lint && make test           # no model downloads needed
+make smoke                       # without make: python -m ruff check . ; python -m pytest -q
 ```
 
 Training, evaluation, latency and search commands: [docs/ofa_transformer.md](docs/ofa_transformer.md). GPU notes:
@@ -91,11 +103,11 @@ numbers are the notebooks' saved outputs, not script output.
 - Datasets: SQuAD v2 (`rajpurkar/squad_v2`).
 - `voxreality/rgb_language_cap_onnx` and `voxreality/rgb_language_vqa_onnx` (used by `spatial_captioning`).
 
-Licences, as stated on the Hugging Face pages checked on 2026-11-08:
+Licences, as stated on the Hugging Face pages checked on 2026-12-19:
 
 | Item | Licence | Notes |
 | --- | --- | --- |
-| `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` | not stated on the model card | TODO(author): licence unknown; do not redistribute weights or ONNX files derived from it. |
+| `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` | not stated on the model card | Licence unknown: used only as a PyTorch baseline in the 2023 notebook. No weights or ONNX files from it are in this repo or its history; do not redistribute any. |
 | `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | |
 | `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
 | SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
