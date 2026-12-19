@@ -143,21 +143,3 @@ First source line: `import os`
  1.0589743750169873,
  0.5395128857344389]
 ```
-
-## Cell 35 (execution_count=38)
-First source line: `res = nlp(QA_input)`
-```
-{'score': 0.9116794466972351,
- 'start': 14,
- 'end': 29,
- 'answer': 'a great project'}
-```
-
-## Cell 37 (execution_count=39)
-First source line: `pred = onnx_qa(QA_input)`
-```
-{'score': 0.9354177713394165,
- 'start': 14,
- 'end': 29,
- 'answer': 'a great project'}
-```
