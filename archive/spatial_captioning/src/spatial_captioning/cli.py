@@ -12,7 +12,7 @@ LAT_COLS = ["stage", "n", "median_ms", "p95_ms", "mean_ms", "min_ms", "max_ms"]
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="spatial-captioning", description="voxreality ONNX captioning / VQA benchmarks")
+    p = argparse.ArgumentParser(prog="spatial-captioning", description="ONNX captioning / VQA benchmarks")
     p.add_argument("step", choices=STEPS)
     p.add_argument("--config", default="archive/spatial_captioning/configs/default.yaml")
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
