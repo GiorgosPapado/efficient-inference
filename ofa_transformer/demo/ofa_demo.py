@@ -24,7 +24,7 @@ CAVEATS = (
     "not a measurement on the real target. Predicted latency is a ridge model (5-fold CV MAPE 3.9% over the 150 "
     "measured archs).",
     "Search accuracies are winner's-curse inflated and are deliberately not shown or reported as results.",
-    "The test split has never been evaluated; no result here is final.",
+    "One seed only: the test split was scored once (see results/ofa/test/), with no confidence interval.",
     "Candidates are ordered by parameter count (a capacity proxy), not by accuracy.",
 )
 

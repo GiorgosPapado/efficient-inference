@@ -2,6 +2,10 @@
 
 Goal: replace the single-seed sanity numbers with mean and std over seeds, and score the test split once.
 
+Note (2026-12-19): the single-seed checkpoint `gpu-main` has already been scored on these test subjects
+([`test_results.md`](../results/ofa/test/test_results.md)). The protocol below was written before that; do not change
+it on the basis of those numbers.
+
 Files: `ofa_transformer/src/ofa_transformer/configs/multiseed.yaml` (the committed run's resolved config; only
 `run.id` and `run.out_dir` differ), `multiseed_data.yaml` (the same 22/5/5/4 subject split), `scripts/run_multiseed.ps1`.
 

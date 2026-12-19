@@ -2,7 +2,7 @@
 
 Every number below comes from the committed files in [`results/ofa/`](../results/ofa/) or the [README](../README.md);
 nothing else is claimed. Read the README caveats first: single seed, 5 validation subjects, CPU latency proxy, test
-split never evaluated.
+split scored once on seed 0 with no confidence interval.
 
 ## Problem
 
@@ -47,11 +47,12 @@ Break-even is not computed: only 4 standalone runs exist and no per-budget compa
 - Your target hardware's latency does not look like the proxy used here (see limits). The table and predictor must be
   re-measured on the real device.
 - The search space is not worth ~1e8 points: for a few budgets a hand-picked grid of 10-20 archs is simpler.
-- You need guarantees on accuracy. Nothing here has been scored on the test split.
+- You need guarantees on accuracy. The only test numbers are one seed on 5 subjects ([`test_results.md`](../results/ofa/test/test_results.md)).
 
 ## What it would take to productionise
 
-1. Evaluate the test split once, per the guarded `evaluate` ledger, for a small set of chosen architectures.
+1. A fresh, untouched evaluation set: the test subjects have been scored once, so later design choices must not be tuned
+   against them.
 2. Several seeds and several subject splits; report intervals, not single numbers.
 3. Re-measure the latency table on the real target runtime and device (the table is a CPU proxy), on an otherwise idle
    machine, and refit the predictor there.
