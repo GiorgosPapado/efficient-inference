@@ -5,7 +5,7 @@ Written 2026-12-12. **State: partial.** The supernet (seed 0), latency predictor
 ## Setup (Windows, Python 3.12)
 
 ```powershell
-git clone https://github.com/GiorgosPapado/efficient-inference.git; cd efficient-inference; git checkout training-handover
+git clone https://github.com/GiorgosPapado/efficient-inference.git; cd efficient-inference
 py -3.12 -m venv .venv-gpu; .\.venv-gpu\Scripts\Activate.ps1
 pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu126
 pip install -e ".[ofa,dev]"
