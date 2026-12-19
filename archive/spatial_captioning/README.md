@@ -40,15 +40,20 @@ come from the preprocessor config when it yields the declared shape, other input
 override per input with `vqa.inputs.<name>.shape` / `.fill` (real token ids need the model's tokenizer, which is not
 bundled).
 
-## Assumptions to verify (TODO(author))
+## Checked against the published models (2026-12-19)
 
-* The Hub file layout and variant file names (config expects one directory per variant with `encoder_model.onnx` or
-  `encoder.onnx`, etc., Optimum-style `past_key_values.*` inputs and matching `present.*` decoder outputs).
-* `decoder_start_token_id` / `eos_token_id`: each is taken from the config (`caption.*`) if set, otherwise from the
-  variant directory's `config.json`; if only one of the two is set in the config, the other is still read from
-  `config.json`. A missing EOS id means no early stop; a missing start id raises.
-* No latency numbers are recorded in this repo; run the commands on your hardware.
-* The code was tested only on tiny synthetic ONNX graphs built inside the tests (still the case); it has not been run on the real models.
+The fp32 files from both Hub repos were downloaded and run on CPU with `bench-caption`, `compare-variants` and
+`bench-vqa`:
+
+* File names: `encoder_model.onnx`, `decoder_model.onnx`, `decoder_with_past_model.onnx` and `model.onnx`, one flat
+  directory per repo. No fp16 or INT8 files are published.
+* The cached and non-cached decode loops produced the same tokens (3 seeded noise images, 16 steps).
+* `decoder_start_token_id` and `eos_token_id` are both 50256 in the captioner's `config.json`.
+* The VQA image axes are dynamic, so the default config sets `vqa.inputs.pixel_values.shape`.
+
+Each id is taken from the config (`caption.*`) if set, otherwise from the variant directory's `config.json`. A missing
+EOS id means no early stop; a missing start id raises. No latency numbers are recorded in this repo; run the commands on
+your hardware. The unit tests use tiny synthetic ONNX graphs, not the published models.
 
 The decoding loops reuse `checked_inputs` from `seq2seq_translation.inference`, so both modules must be installed.
 

@@ -1,6 +1,7 @@
 # Paths are relative to the directory the command is run from (normally the repo root).
 # Download the ONNX files yourself (Hugging Face: voxreality/rgb_language_cap_onnx and rgb_language_vqa_onnx);
-# nothing is downloaded by this module. TODO(author): confirm the actual file layout / variant file names on the Hub.
+# nothing is downloaded by this module. Each Hub repo is flat (fp32 only): put its files in the directory named below.
+# The captioner also needs config.json and preprocessor_config.json; VQA needs model.onnx and preprocessor_config.json.
 paths:
   results_dir: runs/spatial_captioning
 runtime:
@@ -8,6 +9,7 @@ runtime:
 caption:
   # One directory per variant, each holding encoder / decoder / decoder_with_past (*_model.onnx or *.onnx).
   # Variants whose files are missing are reported as "missing". Each dir may also hold config.json.
+  # The Hub publishes fp32 only; fp16 / int8 are for your own conversions.
   variants:
     fp32: models/rgb_language_cap_onnx
     fp16: models/rgb_language_cap_onnx_fp16
@@ -27,7 +29,9 @@ vqa:
   model_dir: models/rgb_language_vqa_onnx
   file: model.onnx
   dynamic_dim: 8                  # size used for dynamic axes other than batch
-  inputs: {}                      # per-input overrides, e.g. {input_ids: {shape: [1, 16], fill: 1}}
+  # Per-input overrides, e.g. {input_ids: {shape: [1, 16], fill: 1}}. The published model has dynamic image axes,
+  # so pixel_values needs an explicit shape (the size in its preprocessor_config.json).
+  inputs: {pixel_values: {shape: [1, 3, 384, 384]}}
 benchmark:
   seed: 123
   warmup: 3
