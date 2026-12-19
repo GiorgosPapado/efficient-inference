@@ -149,6 +149,22 @@ replaced whole). Training reads only `windows_train.npz` and `windows_val.npz`.
 - All checkpoints are loaded with `torch.load(weights_only=True)` (`ofa_transformer.checkpoint.load_checkpoint`) and
   their `kind` is validated.
 
+#### Test scores (seed 0, scored once on 2026-12-19)
+
+Checkpoint `gpu-main`, epoch 80; test subjects 15, 23, 25, 26, 28 (1808 windows, 6 classes). The five archs were fixed
+before any test number was seen. Source: [`results/ofa/test/`](../results/ofa/test/test_results.md) (scores and ledger).
+
+| Arch | Params | Accuracy | Macro-F1 |
+| --- | --- | --- | --- |
+| min | 58,118 | 0.827 | 0.827 |
+| random:7 | 257,222 | 0.829 | 0.828 |
+| c03 (search pick) | 357,126 | 0.832 | 0.831 |
+| c02 (search pick) | 390,214 | 0.842 | 0.841 |
+| max | 1,205,126 | 0.833 | 0.833 |
+
+One seed, 5 subjects, no confidence interval: the 1.5-point spread does not rank these archs or show that the search
+found a better one. These subjects are no longer unseen for later design choices.
+
 ### Latency
 
 ```bash
