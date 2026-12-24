@@ -67,6 +67,9 @@ Break-even is not computed: only 4 standalone runs exist and no per-budget compa
 - Supernet accuracies (0.8166 max arch, 0.8122 min arch at epoch 80) are on **5 validation subjects** that also chose
   the epoch; the final epoch gives 0.790 / 0.796. Treat them as optimistic with wide uncertainty.
 - Latency is an ONNX Runtime **CPU proxy** on one laptop with another process using about 15-25% CPU, not the target.
+  The machine was not idle, so the medians are usable but the tail latency (`p95_ms`) is not.
 - The predictor's CV is random-architecture CV over the same 150 archs, not held-out hardware.
-- The **test split has never been evaluated**. No result here is final.
+- The **test split was scored once**, on seed 0 and 5 subjects, with no confidence interval.
+- **No classical baseline** (such as LDA on standard EMG features) has been run, so nothing here shows that a
+  transformer is needed for this task.
 - The supernet-vs-standalone check stopped at n=4 and was computed with a scratch script that is not in the repo.

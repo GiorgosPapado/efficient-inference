@@ -31,7 +31,7 @@ sampling and self-distillation. Details: [ofa_transformer.md](ofa_transformer.md
 
 ## Evidence and limits
 
-- Single seed. Supernet select_val accuracy 0.8166 (max) / 0.8122 (min arch) at the selected epoch 80, on 5 subjects
+- Single seed, and no classical baseline has been run. Supernet select_val accuracy 0.8166 (max) / 0.8122 (min arch) at the selected epoch 80, on 5 subjects
   that also picked the epoch (optimistic); final epoch 0.790 / 0.796.
 - Search accuracies are winner's-curse inflated and deliberately not reported.
 - Latency: ONNX Runtime CPU, one laptop (i5-11400H), batch 1, per-arch noise up to 39%; predictor 5-fold CV MAPE 3.9%.
