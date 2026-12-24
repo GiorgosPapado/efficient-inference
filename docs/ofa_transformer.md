@@ -165,6 +165,31 @@ before any test number was seen. Source: [`results/ofa/test/`](../results/ofa/te
 One seed, 5 subjects, no confidence interval: the 1.5-point spread does not rank these archs or show that the search
 found a better one. These subjects are no longer unseen for later design choices.
 
+### Reproducing the committed run
+
+The files in [`results/ofa/`](../results/ofa/) come from seed 0 on an RTX 3060 Laptop GPU with torch 2.14.1 (cu126). Install
+the GPU build of torch as in the [GPU guide](../ofa_transformer/GPU_GUIDE.md), then rebuild the data and the supernet:
+
+```
+ofa-transformer prepare-data --set split.search_val_subjects=4 --set output.out_dir=runs/ofa_data_sv
+ofa-transformer train-supernet --set device=cuda --set device_strict=true --set data.dir=runs/ofa_data_sv --set run.out_dir=runs/ofa_train_gpu --set run.id=gpu-main
+```
+
+- Compare the npz hashes with [`data_manifest.json`](training/ofa_resume/data_manifest.json). If they differ, the
+  committed results are not comparable.
+- Training took about 31 minutes. A retrained supernet is not bit-identical, so recompute its accuracy for all 10
+  candidates before comparing it with standalone models.
+
+The 10 candidate architectures are in [`training/ofa_resume/archs/`](training/ofa_resume/archs/). To train one separately
+(`ce_only` is done for c00-c03 only; no `compute_matched` run is done):
+
+```
+ofa-transformer train-standalone --set device=cuda --set device_strict=true --set data.dir=runs/ofa_data_sv --set run.out_dir=runs/ofa_train_gpu --set run.id=sa-c04-ce_only --arch docs/training/ofa_resume/archs/c04.json --variant ce_only
+```
+
+The laptop GPU reached 92-95 C during these runs, so watch the temperature. Do not score the test split while
+experimenting: `gpu-main` has already been scored once.
+
 ### Latency
 
 ```bash
