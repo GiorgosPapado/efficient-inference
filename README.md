@@ -1,134 +1,111 @@
-# efficient-inference: latency-aware subnet search for sEMG gesture recognition
+# efficient-inference: pick the best gesture model for a latency budget
 
-A Once-for-All style elastic-transformer supernet for sEMG gesture recognition, with measured ONNX Runtime CPU latency,
-a latency predictor and an evolutionary subnet search. Earlier ONNX Runtime experiments (BERT QA, M2M100, thermal
-detection, spatial captioning) are kept under [`archive/`](archive/README.md).
+Train one transformer once, then pull out a smaller version for any latency budget without retraining. The task is hand-gesture recognition from muscle signals (surface EMG), and the smaller models run on a CPU with ONNX Runtime.
 
-**Result:** over 150 exported sub-networks, CPU latency spans 0.330-2.573 ms and a small predictor estimates it with 3.9%
-mean error (5-fold CV, one laptop). Test accuracy of five sub-networks on 5 unseen subjects is
-0.827-0.842. Single seed ([caveats](#caveats-read-before-quoting-anything-above)).
+- **Speed:** 150 sub-networks run in 0.33 to 2.57 ms on a laptop CPU.
+- **Latency prediction:** a small model estimates that time with 3.9% mean error, against 17.1% when using the parameter count alone.
+- **Accuracy:** five sub-networks score 0.827 to 0.842 on 5 people never seen in training. The smallest has 58,118 parameters, the largest 1,205,126.
 
-![Demo page: the latency-budget explorer](docs/figures/demo.png)
+All accuracies are from one seed, and no classical baseline has been run yet (see [Limits](#limits)).
+
+![Demo page: choose a latency budget and see which sub-network fits](docs/figures/demo.png)
+
+Try the demo (Python 3.10+):
 
 ```
-pip install -e ".[ofa,dev]"   # Python 3.10+
+pip install -e ".[ofa,dev]"
 make demo                     # http://127.0.0.1:8000  (without make: python ofa_transformer/demo/app.py)
 ```
 
-## Headline: a Once-for-All style supernet for sEMG gesture recognition
+## Results
 
-`ofa_transformer/` is a from-scratch reproduction inspired by Once-for-All (Cai et al.), HAT (Wang et al.) and DynaBERT
-(Hou et al.). It trains one weight-sharing transformer whose depth, width, heads and FFN size are elastic, measures CPU
-latency of exported ONNX sub-networks, fits a latency predictor and runs an evolutionary search. It does not reuse their
-code or weights and makes no claim to match their results. Data: UCI "EMG Data for Gestures" (CC BY 4.0).
-
-| What | Result | Source |
+| What | Result | Details |
 | --- | --- | --- |
-| Latency table | 150 archs, 0.330-2.573 ms (ONNX Runtime 1.31.1, CPU i5-11400H, batch 1) | [`results/ofa/latency/latency_predictor_report.md`](results/ofa/latency/latency_predictor_report.md) |
-| Latency predictor (5-fold CV) | ridge on log-latency: MAPE 3.9%, Spearman 0.994 (median per-arch measurement noise 13.3%, max 39.1%); linear-in-params 17.1%, linear-in-MACs 15.1% (5-fold CV over the 150 archs, same table; random-arch CV, not held-out hardware) | same report |
-| Supernet, best epoch 80 of 95 (epoch chosen by mean-subnet val accuracy) | select_val accuracy 0.8166 (max arch) / 0.8122 (min arch, 58,118 params); final epoch 95: 0.790 (max) / 0.796 (min) | [`results/ofa/train/metrics.json`](results/ofa/train/metrics.json) |
-| **Test split** (5 subjects, 1808 windows, scored once on 2026-12-19) | accuracy / macro-F1: min 0.827 / 0.827 (58,118 params), max 0.833 / 0.833 (1,205,126), random:7 0.829 / 0.828, search pick c02 0.842 / 0.841 (390,214), search pick c03 0.832 / 0.831; no confidence interval | [`results/ofa/test/test_results.md`](results/ofa/test/test_results.md) |
-| Evolutionary search (search_val = 4 subjects) | 1770 distinct archs evaluated in about 18 min (GPU); accuracy deliberately not quoted | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
-| Standalone vs supernet check | stopped at n=4 archs, tau 0.0, bootstrap CI [-1,1]; computed with a scratch script not in the repo; rank correlation not interpretable | [`results/ofa/report/REPORT.md`](results/ofa/report/REPORT.md) |
+| Measured latency | 0.330-2.573 ms over 150 sub-networks (one CPU, batch 1) | [latency report](results/ofa/latency/latency_predictor_report.md) |
+| Latency predictor | 3.9% mean error, rank correlation 0.994 (5-fold CV) | [latency report](results/ofa/latency/latency_predictor_report.md) |
+| Test accuracy | 0.827 smallest, 0.833 largest, 0.842 best of five (5 people) | [test results](results/ofa/test/test_results.md) |
+| Validation accuracy | 0.812 smallest, 0.817 largest (at the selected epoch) | [training metrics](results/ofa/train/metrics.json) |
+| Architecture search | 1,770 sub-networks evaluated in about 18 min on a laptop GPU | [run report](results/ofa/report/REPORT.md) |
+| Check against separate training | Not conclusive: 4 of 10 sub-networks compared | [run report](results/ofa/report/REPORT.md) |
 
 ![Measured CPU latency vs parameter count](docs/figures/latency_predictor.png)
 
-*Measured ONNX Runtime CPU latency (a proxy, one laptop) of the 150 archs vs parameters (log-log axes); predictions are not plotted, CV metrics only.*
+*Measured ONNX Runtime CPU latency of the 150 sub-networks against their parameter count (log-log axes).*
 
 ![Supernet validation accuracy per epoch](docs/figures/supernet_val_accuracy.png)
 
-*Validation accuracy per epoch for max/mean/min subnets, single seed, 5 val subjects; best epoch 80 was picked on this split; y-axis autoscaled.*
+*Validation accuracy per epoch for the largest, average and smallest sub-networks. One seed, 5 validation people; epoch 80 was chosen on this same data.*
 
-Small evidence files are committed under [`results/ofa/`](results/ofa/); `runs/` is gitignored (raw outputs, checkpoints and ONNX files are not in the repo). Details: [docs/ofa_transformer.md](docs/ofa_transformer.md).
+## How it works
 
-### Caveats (read before quoting anything above)
+[`ofa_transformer/`](docs/ofa_transformer.md) is written from scratch, inspired by Once-for-All (Cai et al.), HAT (Wang et al.) and DynaBERT (Hou et al.). It does not reuse their code or weights and makes no claim to match their results.
 
-- **Single seed** (seed 0) and sanity level; no multi-seed or multi-split study has been run.
-- The supernet accuracies are on **5 validation subjects**, and the best epoch was **selected on that same split**, so
-  they are optimistic and have wide uncertainty.
-- Search accuracies are winner's-curse inflated and are not reported as results.
-- Latency is an ONNX Runtime **CPU proxy** on one laptop (per-arch noise up to 39%; measured on a shared machine with another process using ~15-25% CPU), not a measurement on the real target.
-- The test split was scored **once**, on one checkpoint (seed 0), for five sub-networks fixed beforehand. With 5 subjects,
-  one seed and no confidence interval, the 1.5-point spread does not rank them. Radial and ulnar deviation are the
-  weakest classes (recall 0.67-0.74).
-- Latency was measured on ONNX exports of sub-networks of the trained `supernet_best.pt` (latency does not depend on weight values); 150 archs from one table.
+1. **Train** one weight-sharing transformer (a supernet) whose depth, width, attention heads and feed-forward size can all shrink.
+2. **Export** sub-networks to ONNX and measure their CPU latency.
+3. **Fit** a predictor that estimates latency from the architecture.
+4. **Search** for accurate sub-networks that fit a latency budget.
 
-## Demo
+The data is UCI "EMG Data for Gestures" (CC BY 4.0): 8-channel armband recordings, six gesture classes, split by person.
 
-```
-pip install -e ".[ofa]"
-make demo        # http://127.0.0.1:8000
-```
+The demo is a small local web page. You set a latency budget and it shows the largest candidate whose predicted latency fits. It shows no accuracy, and runs the ONNX model only if you have exported one, because no model files are shipped.
 
-[`ofa_transformer/demo/`](ofa_transformer/demo/) is a stdlib HTTP server with one page: pick a latency budget (ms) and it shows the
-candidate from [`results/ofa/report/candidates.json`](results/ofa/report/candidates.json) with the most parameters whose
-*predicted* latency (committed predictor) fits, with its parameter count and, where the arch is in the 150-arch table,
-the measured latency. It runs the ONNX sub-network only if a matching `.onnx` file exists locally (`--onnx-dir`; ONNX files
-are gitignored and none are shipped), otherwise it says that only metadata is shown. It never shows accuracy, and the
-caveats above are displayed in the page. Candidates are ordered by parameter count, not accuracy.
+More detail: [full documentation](docs/ofa_transformer.md), [design decisions](docs/DECISIONS.md), [model card](docs/MODEL_CARD.md), [GPU guide](ofa_transformer/GPU_GUIDE.md).
 
-Design rationale, costs and limits: [docs/DECISIONS.md](docs/DECISIONS.md). Model card: [docs/MODEL_CARD.md](docs/MODEL_CARD.md). Next steps: [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md).
-`make smoke` runs the whole pipeline (train, ONNX export, latency, predictor, search) on tiny synthetic data in about a minute on CPU.
-A CPU `Dockerfile` and a ruff `.pre-commit-config.yaml` are provided.
+## Limits
 
-## Project layout
+- **One seed.** Every accuracy comes from seed 0. No study over several seeds or subject splits has been run.
+- **No classical baseline.** Nothing here shows that a transformer beats a simple method, such as LDA on standard EMG features.
+- **Small test set.** The test split has 5 people and was scored once, with no confidence interval. The 1.5-point spread does not rank the five sub-networks. Radial and ulnar deviation are the weakest classes (recall 0.67-0.74).
+- **Optimistic validation scores.** The best epoch was chosen on the same 5 people. Search accuracies are not reported at all, because picking the winner inflates them.
+- **Latency is from one laptop, not a target device.** The machine was not idle during the measurement, so the medians are usable but the tail latency (`p95_ms` in the [latency table](results/ofa/latency/latency_table.csv)) is not. Medians for the same sub-network varied by up to 39% between rounds.
 
-- [`ofa_transformer/`](docs/ofa_transformer.md) - elastic transformer supernet, latency table and predictor, evolutionary search, guarded test ledger (see above).
-- [`common/`](common/src/ort_common) - shared helpers (config, latency statistics, providers, reporting) used by `ofa_transformer`.
-- [`results/ofa/`](results/ofa/) - committed evidence files cited above.
-- [`archive/`](archive/README.md) - earlier experiments, see the bottom of this file.
+## Next steps
 
-## Quick start
+1. Run a classical baseline, such as LDA on standard EMG features, on the same split.
+2. Repeat the training over several seeds, following the [multi-seed protocol](docs/MULTISEED.md).
+3. Measure latency on the real target device, on an idle machine.
+
+The full list is in the [roadmap](docs/ROADMAP.md).
+
+## Development
 
 ```
-pip install -e ".[ofa,dev]"      # Python 3.10+; ".[dev]" alone is enough for prepare-data
-ofa-transformer prepare-data --set split.search_val_subjects=4 --set output.out_dir=runs/ofa_data_sv
-                                 # the split behind the results above (22/5/5/4 subjects); downloads the 16.9 MB UCI zip once
 make lint && make test           # no model downloads needed
-make smoke                       # without make: python -m ruff check . ; python -m pytest -q
+make smoke                       # whole pipeline on tiny synthetic data, about a minute on CPU
+ofa-transformer prepare-data --set split.search_val_subjects=4 --set output.out_dir=runs/ofa_data_sv
+                                 # the 22/5/5/4 split behind the results; downloads the 16.9 MB UCI zip once
 ```
 
-Training, evaluation, latency and search commands: [docs/ofa_transformer.md](docs/ofa_transformer.md). GPU notes:
-[ofa_transformer/GPU_GUIDE.md](ofa_transformer/GPU_GUIDE.md). ONNX pipelines for BERT QA and M2M100: see the
-Reproduce section in [archive/docs/bert_seq2seq_results.md](archive/docs/bert_seq2seq_results.md).
+Without `make`, run `python -m ruff check .` and `python -m pytest -q`. Commands for training, evaluation, latency and search are in the [documentation](docs/ofa_transformer.md). A CPU `Dockerfile` and a ruff `.pre-commit-config.yaml` are provided.
 
-## Status, CI and tests
+CI runs the linter and tests on Ubuntu and Windows with Python 3.10-3.12, plus a packaging job and jobs with CPU torch.
 
-The unit tests run in CI (`.github/workflows/ci.yml`: `ruff check .` and `pytest -q -rs` on Ubuntu and Windows,
-Python 3.10-3.12; a packaging job; an `optional` job with torch; an `ofa` job). The ofa pipeline has been run end to end
-on real data (numbers above). The BERT QA / M2M100 scripts are covered only by unit tests of parsers and helpers with synthetic inputs; the code path against real models has not been run, and no benchmark with them has been run, so their
-numbers are the notebooks' saved outputs, not script output.
-
-## Models and licences
-
-- `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` (baseline in the notebook) and its pruned variant
-  `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` (the model actually exported).
-- `facebook/m2m100_418M` (model id used in the M2M100 notebook).
-- Datasets: SQuAD v2 (`rajpurkar/squad_v2`).
-
-Licences, as stated on the Hugging Face pages checked on 2026-12-19:
-
-| Item | Licence | Notes |
-| --- | --- | --- |
-| `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` | not stated on the model card | Licence unknown: used only as a PyTorch baseline in the 2023 notebook. No weights or ONNX files from it are in this repo or its history; do not redistribute any. |
-| `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | |
-| `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
-| SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
-
-UCI EMG Data for Gestures: CC BY 4.0 (Lobov et al., Sensors 18(4):1122, 2018, doi:10.3390/s18041122). This repo contains no model weights.
-
-## License
-
-Code: MIT, see [LICENSE](LICENSE).
+| Folder | Contents |
+| --- | --- |
+| [`ofa_transformer/`](docs/ofa_transformer.md) | supernet, latency table and predictor, search, demo |
+| [`common/`](common/src/ort_common) | shared helpers: config, latency statistics, reporting |
+| [`results/ofa/`](results/ofa/) | the result files cited above; checkpoints and ONNX files are not in the repository |
+| [`archive/`](archive/README.md) | earlier experiments |
 
 ## Archive: earlier ONNX Runtime experiments
 
-Moved to [`archive/`](archive/README.md) (still installable and tested; see that file). Their caveats are unchanged:
+These are still installable and tested; see [`archive/`](archive/README.md).
 
-- [`archive/bert_qa/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: BERT-large SQuAD v2 export, optimisation, fp16 (the int8 path is new and has not been run), latency. Only 2023 anecdotal notebook numbers exist (one un-seeded run, hardware not recorded).
-- [`archive/seq2seq_translation/`](archive/docs/bert_seq2seq_results.md) - earlier ONNX Runtime experiment: M2M100 (418M) encoder / decoder export and combined session. Two single un-warmed timings, anecdotal.
-- [`archive/thermal_detection/`](archive/thermal_detection/README.md) - thermal person detection (SSDLite), ONNX export, INT8 and fp16, AP and latency comparison; dataset not stored here.
-- [`archive/spatial_captioning/`](archive/spatial_captioning/README.md) - **toy** latency / output-agreement benchmarks for any ONNX captioning and VQA models in the expected layout (none shipped); quality is unevaluated.
+- [`archive/bert_qa/`](archive/docs/bert_seq2seq_results.md): BERT-large question answering, exported and optimised with fp16. The only numbers are from one 2023 notebook run on unrecorded hardware; the later scripts have not been run on real models.
+- [`archive/seq2seq_translation/`](archive/docs/bert_seq2seq_results.md): M2M100 (418M) encoder and decoder export. It has two single timings, so treat them as anecdotal.
+- [`archive/thermal_detection/`](archive/thermal_detection/README.md): thermal person detection, with INT8 and fp16 comparison. The dataset is not stored here.
+- [`archive/spatial_captioning/`](archive/spatial_captioning/README.md): toy latency benchmarks for captioning and VQA models. Quality was not evaluated.
 
-The original notebooks (outputs stripped) are under `archive/*/notebooks/`; what was dropped is in [archive/LEGACY_NOTES.md](archive/LEGACY_NOTES.md).
-Notebook-derived results with all their caveats: [archive/docs/bert_seq2seq_results.md](archive/docs/bert_seq2seq_results.md).
+What was dropped from the original notebooks is listed in [archive/LEGACY_NOTES.md](archive/LEGACY_NOTES.md).
+
+## Models, data and licences
+
+Code: MIT, see [LICENSE](LICENSE). This repository contains no model weights. Licences below are as stated on the Hugging Face pages on 2026-12-19.
+
+| Item | Licence | Notes |
+| --- | --- | --- |
+| UCI EMG Data for Gestures | CC BY 4.0 | Lobov et al., Sensors 18(4):1122, 2018, doi:10.3390/s18041122 |
+| `madlag/bert-large-uncased-whole-word-masking-finetuned-squadv2` | not stated on the model card | Licence unknown: used only as a PyTorch baseline in the 2023 notebook. No weights or ONNX files from it are in this repo or its history; do not redistribute any. |
+| `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | The pruned variant that was exported |
+| `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
+| SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
