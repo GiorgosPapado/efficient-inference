@@ -1,5 +1,11 @@
 # efficient-inference: pick the best gesture model for a latency budget
 
+- **Goal:** Pick the best gesture model for a speed limit without training again.
+- **What I did:** Trained one adjustable transformer, measured 150 smaller versions of it and built a demo.
+- **Result:** Speed predicted with 3.9% mean error, against 17.1% from the parameter count alone.
+- **Not included:** More seeds, a classical baseline, tests on a target device.
+- **Finished:** 26 December 2026
+
 Train one transformer once, then pull out a smaller version for any latency budget without retraining. The task is hand-gesture recognition from muscle signals (surface EMG), and the smaller models run on a CPU with ONNX Runtime.
 
 - **Speed:** 150 sub-networks run in 0.33 to 2.57 ms on a laptop CPU.
@@ -59,7 +65,9 @@ More detail: [full documentation](docs/ofa_transformer.md), [design decisions](d
 - **Optimistic validation scores.** The best epoch was chosen on the same 5 people. Search accuracies are not reported at all, because picking the winner inflates them.
 - **Latency is from one laptop, not a target device.** The machine was not idle during the measurement, so the medians are usable but the tail latency (`p95_ms` in the [latency table](results/ofa/latency/latency_table.csv)) is not. Medians for the same sub-network varied by up to 39% between rounds.
 
-## Next steps
+## Not done
+
+These would make the results stronger. None is planned.
 
 1. Run a classical baseline, such as LDA on standard EMG features, on the same split.
 2. Repeat the training over several seeds, following the [multi-seed protocol](docs/MULTISEED.md).
@@ -109,3 +117,8 @@ Code: MIT, see [LICENSE](LICENSE). This repository contains no model weights. Li
 | `madlag/bert-large-uncased-wwm-squadv2-x2.63-f82.6-d16-hybrid-v1` | MIT | The pruned variant that was exported |
 | `facebook/m2m100_418M` | MIT | Fan et al. 2020, "Beyond English-Centric Multilingual Machine Translation", arXiv:2010.11125. |
 | SQuAD v2 (`rajpurkar/squad_v2`) | CC BY-SA 4.0 (per dataset metadata) | Rajpurkar, Jia, Liang 2018, arXiv:1806.03822; Rajpurkar et al. 2016, arXiv:1606.05250. |
+
+## Finished
+
+Finished on 26 December 2026. No further work is planned.
+Known limits: see [Limits](#limits) and [Not done](#not-done).
